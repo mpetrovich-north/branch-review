@@ -1392,6 +1392,9 @@ function FileDiffSection({
                   )
                 }
                 if (line.type === 'meta') {
+                  // Hunk headers are only line numbers. A header that has no
+                  // enclosing declaration is hidden; the gap is not shown.
+                  if (line.content.startsWith('@@')) return null
                   return (
                     <div key={idx} className="diff-line meta">
                       <span className="gutter gutter-old" />
