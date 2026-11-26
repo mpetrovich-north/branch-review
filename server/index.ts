@@ -7,6 +7,7 @@ import {
   detectDefaultBranch,
   getCheckedOutBranch,
   getCommitDiff,
+  isDiffStrategy,
   getCommitFileSource,
   getRangeDiffStat,
   GitError,
@@ -297,7 +298,14 @@ app.get(
   asyncHandler(async (req, res) => {
     const repoPath = await resolveRepo(req)
     const sha = String(req.params.sha)
-    const files = await getCommitDiff(repoPath, sha)
+    const strategy = req.query.strategy ?? 'structural'
+    if (!isDiffStrategy(strategy)) {
+      res.status(400).json({ error: 'Unknown diff strategy' })
+      return
+    }
+    const filePath = typeof req.query.path === 'string' ? req.query.path : undefined
+    const oldPath = typeof req.query.oldPath === 'string' ? req.query.oldPath : undefined
+    const files = await getCommitDiff(repoPath, sha, { strategy, path: filePath, oldPath })
     res.json({ sha, files })
   }),
 )

@@ -16,12 +16,14 @@ import type {
   CommentsFile,
   CommitSummary,
   DiffFile,
+  DiffStrategy,
   FileComment,
   LineComment,
   LineType,
   MessageEdit,
 } from './types'
-import { createComment, removeComment, setCommentResolved, setReviewed, updateComment, upsertMessageEdit } from './api'
+import { DEFAULT_DIFF_STRATEGY, DIFF_STRATEGY_OPTIONS } from './types'
+import { createComment, fetchDiff, removeComment, setCommentResolved, setReviewed, updateComment, upsertMessageEdit } from './api'
 import { buildFileTree, collectDirPaths, type FileTreeNode } from './fileTree'
 import {
   CaretLeftIcon,
@@ -252,7 +254,6 @@ function EditableCommitText({
     selection.removeAllRanges()
     selection.addRange(range)
     // Seed once when editing starts; `display` is from that render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing])
 
   function readEditorValue(): string {
@@ -961,6 +962,9 @@ function FileDiffSection({
   onDelete,
   showWhitespace,
   onToggleShowWhitespace,
+  diffStrategy,
+  diffStrategyLoading,
+  onChangeDiffStrategy,
   fileCommentIds,
   focusCommentId,
   canPrevComment,
@@ -1006,6 +1010,9 @@ function FileDiffSection({
   onDelete: (id: string) => Promise<void>
   showWhitespace: boolean
   onToggleShowWhitespace: () => void
+  diffStrategy: DiffStrategy
+  diffStrategyLoading: boolean
+  onChangeDiffStrategy: (strategy: DiffStrategy) => void
   fileCommentIds: string[]
   focusCommentId: string | null
   canPrevComment: boolean
@@ -1018,6 +1025,8 @@ function FileDiffSection({
     if (showWhitespace) return file
     return { ...file, lines: hideWhitespaceOnlyChanges(file.lines) }
   }, [file, showWhitespace])
+  const diffStrategyHint =
+    DIFF_STRATEGY_OPTIONS.find((option) => option.value === diffStrategy)?.hint ?? ''
   const highlighted: LineTokens[] | null = useHighlightedDiff(displayFile, commitSha)
   const [expanded, setExpanded] = useState(true)
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null)
@@ -1221,6 +1230,16 @@ function FileDiffSection({
         </div>
         <div className="diff-file-actions">
           <DiffStat {...countFileDiffStats(displayFile)} />
+          <button
+            type="button"
+            className="comment-bubble"
+            title="Comment on this file"
+            aria-label="Comment on this file"
+            onClick={() => onStartFileComment(file.path)}
+          >
+            <CommentBubbleIcon />
+            Comment
+          </button>
           <div className="file-comment-nav">
             <button
               type="button"
@@ -1267,16 +1286,6 @@ function FileDiffSection({
           </div>
           <button
             type="button"
-            className="comment-bubble"
-            title="Comment on this file"
-            aria-label="Comment on this file"
-            onClick={() => onStartFileComment(file.path)}
-          >
-            <CommentBubbleIcon />
-            Comment
-          </button>
-          <button
-            type="button"
             className={`reviewed-toggle${showWhitespace ? ' is-reviewed' : ''}`}
             title={
               showWhitespace
@@ -1294,6 +1303,22 @@ function FileDiffSection({
             <CheckboxIcon checked={showWhitespace} />
             Whitespace
           </button>
+          <select
+            className={`diff-strategy-select${diffStrategy !== DEFAULT_DIFF_STRATEGY ? ' is-active' : ''}`}
+            title={diffStrategyHint}
+            aria-label="Diff strategy for this file"
+            value={diffStrategy}
+            disabled={diffStrategyLoading}
+            onChange={(e) => onChangeDiffStrategy(e.target.value as DiffStrategy)}
+          >
+            <optgroup label="Diff style">
+              {DIFF_STRATEGY_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value} title={option.hint}>
+                  {option.label}
+                </option>
+              ))}
+            </optgroup>
+          </select>
         </div>
       </div>
       {expanded ? (
@@ -1545,6 +1570,52 @@ export function CommitReview({
   const fileListCollapsedRef = useRef(fileListCollapsed)
   fileListCollapsedRef.current = fileListCollapsed
 
+  // Per-file diff strategy. Keys are `${sha}\0${path}` so a commit change needs no reset.
+  const [diffStrategies, setDiffStrategies] = useState<Record<string, DiffStrategy>>({})
+  const [strategyFiles, setStrategyFiles] = useState<Record<string, DiffFile>>({})
+  const [strategyLoadingKeys, setStrategyLoadingKeys] = useState<Set<string>>(() => new Set())
+
+  function diffStrategyKey(path: string): string {
+    return `${commit.sha}\0${path}`
+  }
+
+  async function changeDiffStrategy(file: DiffFile, strategy: DiffStrategy) {
+    const key = diffStrategyKey(file.path)
+    setDiffStrategies((prev) => ({ ...prev, [key]: strategy }))
+    if (strategy === DEFAULT_DIFF_STRATEGY) return
+    setStrategyLoadingKeys((prev) => new Set(prev).add(key))
+    try {
+      const res = await fetchDiff(commit.sha, {
+        strategy,
+        path: file.path,
+        oldPath: file.oldPath,
+      })
+      const next = res.files.find((f) => f.path === file.path)
+      if (next) setStrategyFiles((prev) => ({ ...prev, [`${key}\0${strategy}`]: next }))
+    } catch (e) {
+      setDiffStrategies((prev) => ({ ...prev, [key]: DEFAULT_DIFF_STRATEGY }))
+      setError(e instanceof Error ? e.message : 'Failed to load diff')
+    } finally {
+      setStrategyLoadingKeys((prev) => {
+        const out = new Set(prev)
+        out.delete(key)
+        return out
+      })
+    }
+  }
+
+  // Files as displayed: the chosen strategy's diff once loaded, else the default diff.
+  const viewFiles = useMemo(
+    () =>
+      files.map((file) => {
+        const key = diffStrategyKey(file.path)
+        const strategy = diffStrategies[key] ?? DEFAULT_DIFF_STRATEGY
+        if (strategy === DEFAULT_DIFF_STRATEGY) return file
+        return strategyFiles[`${key}\0${strategy}`] ?? file
+      }),
+    [files, diffStrategies, strategyFiles, commit.sha],
+  )
+
   function toggleShowWhitespace() {
     setShowWhitespace((prev) => {
       const next = !prev
@@ -1634,7 +1705,7 @@ export function CommitReview({
 
   const commentsByFile = useMemo(() => {
     const map = new Map<string, string[]>()
-    for (const file of files) {
+    for (const file of viewFiles) {
       const fileCs = comments.filter(
         (c): c is FileComment =>
           c.kind === 'file' && c.commitSha === commit.sha && c.path === file.path,
@@ -1649,7 +1720,7 @@ export function CommitReview({
       )
     }
     return map
-  }, [files, comments, commit.sha, showWhitespace])
+  }, [viewFiles, comments, commit.sha, showWhitespace])
 
   const orderedReviewComments = useMemo(() => {
     const list: { id: string; path: string }[] = []
@@ -2265,7 +2336,7 @@ export function CommitReview({
           {files.length === 0 ? (
             <p className="empty">No files in this commit.</p>
           ) : (
-            files.map((file) => {
+            viewFiles.map((file) => {
               const fileIds = commentsByFile.get(file.path) ?? []
               const nav = commentNavState(file.path)
               return (
@@ -2303,6 +2374,9 @@ export function CommitReview({
                 onDelete={onDelete}
                 showWhitespace={showWhitespace}
                 onToggleShowWhitespace={toggleShowWhitespace}
+                diffStrategy={diffStrategies[diffStrategyKey(file.path)] ?? DEFAULT_DIFF_STRATEGY}
+                diffStrategyLoading={strategyLoadingKeys.has(diffStrategyKey(file.path))}
+                onChangeDiffStrategy={(strategy) => void changeDiffStrategy(file, strategy)}
                 fileCommentIds={fileIds}
                 focusCommentId={activeCommentId}
                 canPrevComment={nav.canPrev}

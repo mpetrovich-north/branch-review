@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
+import { structuralDiffLines } from './structuralDiff.js'
+
 const execFileAsync = promisify(execFile)
 
 export class GitError extends Error {
@@ -172,15 +174,84 @@ export type DiffFile = {
   lines: DiffLine[]
 }
 
-export async function getCommitDiff(repoPath: string, sha: string): Promise<DiffFile[]> {
-  const stdout = await git(repoPath, [
-    'show',
-    '--format=',
-    '--unified=3',
-    '--find-renames',
-    sha,
+/**
+ * Diff strategies a client can request. `structural` (the default) pairs
+ * declarations by name before diffing lines (see structuralDiff.ts); `lines`
+ * is git's own line diff.
+ */
+export const DIFF_STRATEGIES = ['structural', 'lines'] as const
+
+export type DiffStrategy = (typeof DIFF_STRATEGIES)[number]
+
+export function isDiffStrategy(value: unknown): value is DiffStrategy {
+  return typeof value === 'string' && (DIFF_STRATEGIES as readonly string[]).includes(value)
+}
+
+export type CommitDiffOptions = {
+  strategy?: DiffStrategy
+  /** Limit the diff to one file; include `oldPath` so renames stay renames. */
+  path?: string
+  oldPath?: string | null
+}
+
+export async function getCommitDiff(
+  repoPath: string,
+  sha: string,
+  options: CommitDiffOptions = {},
+): Promise<DiffFile[]> {
+  const { strategy = 'structural', path, oldPath } = options
+  const args = ['show', '--format=', '--unified=3', '--find-renames', sha]
+  if (path) {
+    args.push('--', path)
+    if (oldPath && oldPath !== path) args.push(oldPath)
+  }
+  const files = parseUnifiedDiff(await git(repoPath, args))
+  if (strategy !== 'structural') return files
+  return mapWithLimit(files, STRUCTURAL_CONCURRENCY, (file) =>
+    structuralizeFile(repoPath, sha, file),
+  )
+}
+
+/** Each structural file costs two `git show` processes; cap how many run at once. */
+const STRUCTURAL_CONCURRENCY = 8
+
+async function mapWithLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next
+      next += 1
+      results[index] = await fn(items[index]!)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return results
+}
+
+/**
+ * Re-diffs a modified or renamed text file with the structural differ. Falls
+ * back to git's diff when a side is missing (added/deleted file) or the file
+ * looks binary.
+ */
+async function structuralizeFile(
+  repoPath: string,
+  sha: string,
+  file: DiffFile,
+): Promise<DiffFile> {
+  if (file.status === 'added' || file.status === 'deleted') return file
+  const [oldText, newText] = await Promise.all([
+    getCommitFileSource(repoPath, sha, file.oldPath ?? file.path, 'old'),
+    getCommitFileSource(repoPath, sha, file.path, 'new'),
   ])
-  return parseUnifiedDiff(stdout)
+  if (oldText === null || newText === null) return file
+  if (oldText.includes('\0') || newText.includes('\0')) return file
+  const lines = structuralDiffLines(oldText, newText)
+  return lines.length === 0 ? file : { ...file, lines }
 }
 
 /**

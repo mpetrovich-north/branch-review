@@ -3,6 +3,7 @@ import type {
   CommentsFile,
   CommitSummary,
   DiffFile,
+  DiffStrategy,
   DiffStatCounts,
   MetaResponse,
   RepoInfo,
@@ -208,8 +209,16 @@ export async function fetchCommits() {
   return result
 }
 
-export function fetchDiff(sha: string) {
-  return request<{ sha: string; files: DiffFile[] }>(`/api/commits/${sha}/diff`)
+export function fetchDiff(
+  sha: string,
+  options: { strategy?: DiffStrategy; path?: string; oldPath?: string | null } = {},
+) {
+  const params = new URLSearchParams()
+  if (options.strategy) params.set('strategy', options.strategy)
+  if (options.path) params.set('path', options.path)
+  if (options.oldPath) params.set('oldPath', options.oldPath)
+  const query = params.size > 0 ? `?${params.toString()}` : ''
+  return request<{ sha: string; files: DiffFile[] }>(`/api/commits/${sha}/diff${query}`)
 }
 
 /** Whole-file text on one side of a commit, or null when absent on that side. */

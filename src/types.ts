@@ -125,3 +125,18 @@ export type MetaResponse = {
   defaultReviewBranch: string | null
   suggestedBase: BaseSuggestion | null
 }
+
+/** How a file's diff is computed; chosen per file in the diff header. */
+export type DiffStrategy = 'structural' | 'lines'
+
+/** What the server returns when no strategy is requested. */
+export const DEFAULT_DIFF_STRATEGY: DiffStrategy = 'structural'
+
+export const DIFF_STRATEGY_OPTIONS: { value: DiffStrategy; label: string; hint: string }[] = [
+  {
+    value: 'structural',
+    label: 'Structural',
+    hint: 'Pairs functions and classes by name first, so an inserted block does not split an edited one.',
+  },
+  { value: 'lines', label: 'Lines', hint: "Git's line-by-line diff." },
+]
