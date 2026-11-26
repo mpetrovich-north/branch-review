@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -481,6 +482,20 @@ function rangeSnippet(lines: DiffFile['lines'], startIdx: number, endIdx: number
     parts.push(line.content)
   }
   return parts.join('\n')
+}
+
+/**
+ * Blank row above or below an enclosing signature. It has one set of three
+ * dots in each line-number column, centered, to mark the lines hidden around
+ * the signature.
+ */
+function ScopeSpacer() {
+  return (
+    <div className="diff-line scope-spacer" aria-hidden="true">
+      <span className="gutter gutter-old">···</span>
+      <span className="gutter gutter-new">···</span>
+    </div>
+  )
 }
 
 function LineCode({
@@ -1361,6 +1376,21 @@ function FileDiffSection({
           <div className={`unified-diff${lineSelect ? ' is-selecting-lines' : ''}`}>
             <div className="unified-diff-content">
               {displayFile.lines.map((line, idx) => {
+                if (line.kind === 'scope') {
+                  const isFirstScope = displayFile.lines[idx - 1]?.kind !== 'scope'
+                  const isLastScope = displayFile.lines[idx + 1]?.kind !== 'scope'
+                  return (
+                    <Fragment key={idx}>
+                      {isFirstScope ? <ScopeSpacer /> : null}
+                      <div className="diff-line scope-row">
+                        <span className="gutter gutter-old">{line.oldLine ?? ''}</span>
+                        <span className="gutter gutter-new">{line.newLine ?? ''}</span>
+                        <pre className="line-code">{line.content || ' '}</pre>
+                      </div>
+                      {isLastScope ? <ScopeSpacer /> : null}
+                    </Fragment>
+                  )
+                }
                 if (line.type === 'meta') {
                   return (
                     <div key={idx} className="diff-line meta">

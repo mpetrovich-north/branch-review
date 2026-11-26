@@ -93,6 +93,8 @@ export type DiffLine = {
   content: string
   oldLine: number | null
   newLine: number | null
+  /** On `meta` rows only. `scope` rows copy the source of the declaration that encloses a hunk. */
+  kind?: 'scope'
 }
 
 export type DiffFile = {

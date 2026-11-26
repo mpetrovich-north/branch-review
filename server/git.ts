@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
+import { withHunkScopes } from './hunkScope.js'
 import { structuralDiffLines } from './structuralDiff.js'
 
 const execFileAsync = promisify(execFile)
@@ -165,6 +166,8 @@ export type DiffLine = {
   content: string
   oldLine: number | null
   newLine: number | null
+  /** On `meta` rows only. `scope` rows copy the source of the declaration that encloses a hunk. */
+  kind?: 'scope'
 }
 
 export type DiffFile = {
@@ -205,15 +208,34 @@ export async function getCommitDiff(
     args.push('--', path)
     if (oldPath && oldPath !== path) args.push(oldPath)
   }
-  const files = parseUnifiedDiff(await git(repoPath, args))
-  if (strategy !== 'structural') return files
+  const parsed = parseUnifiedDiff(await git(repoPath, args))
+  const files =
+    strategy === 'structural'
+      ? await mapWithLimit(parsed, STRUCTURAL_CONCURRENCY, (file) =>
+          structuralizeFile(repoPath, sha, file),
+        )
+      : parsed
   return mapWithLimit(files, STRUCTURAL_CONCURRENCY, (file) =>
-    structuralizeFile(repoPath, sha, file),
+    scopeFileHunks(repoPath, sha, file),
   )
 }
 
 /** Each structural file costs two `git show` processes; cap how many run at once. */
 const STRUCTURAL_CONCURRENCY = 8
+
+/**
+ * Adds the enclosing declaration to each hunk header of a text file, so a hunk
+ * shows its method even when the header itself is out of view.
+ */
+async function scopeFileHunks(repoPath: string, sha: string, file: DiffFile): Promise<DiffFile> {
+  const hasHunks = file.lines.some((line) => line.type === 'meta' && line.content.startsWith('@@'))
+  if (!hasHunks) return file
+  const side = file.status === 'deleted' ? 'old' : 'new'
+  const filePath = side === 'old' ? (file.oldPath ?? file.path) : file.path
+  const text = await getCommitFileSource(repoPath, sha, filePath, side)
+  if (text === null || text.includes('\0')) return file
+  return { ...file, lines: withHunkScopes(file.lines, text.split(/\r?\n/), side) }
+}
 
 async function mapWithLimit<T, R>(
   items: T[],

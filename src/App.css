@@ -2062,6 +2062,16 @@ pre,
 .diff-line.meta .gutter {
   background: var(--surface);
 }
+/*
+ * Enclosing declaration above a hunk. The rows have no background and use the
+ * diff's own line numbers. The text is muted and has no syntax colors.
+ * Spacer rows above and below the signature hold three dots in each
+ * line-number column, right-aligned like the numbers.
+ */
+.diff-line.scope-row .line-code {
+  padding: 0 0.5rem;
+  color: var(--muted);
+}
 
 .line-body {
   display: block;
