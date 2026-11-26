@@ -868,6 +868,15 @@ pre,
   gap: 0.3rem;
 }
 
+.commit-toolbar {
+  --file-list-below-header-gap: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
 .commit-nav-group {
   display: flex;
   align-items: center;
@@ -1368,11 +1377,7 @@ pre,
   --diff-file-header-clearance: calc(
     (var(--diff-file-header-pad-y) * 2) + 1.6rem + 1px
   );
-  /* Leave room at the right of the file header for the files chip. */
   --file-list-chip-slot: 5.75rem;
-  --file-list-chip-gap: 0.5rem;
-  /* Gap between sticky file headers and the floating file-list pane. */
-  --file-list-below-header-gap: 0.45rem;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
@@ -1407,11 +1412,6 @@ pre,
   --file-list-glass: color-mix(in srgb, var(--surface) 58%, transparent);
   --file-list-glass-border: color-mix(in srgb, var(--border) 45%, transparent);
   --file-list-shadow: var(--overlay-shadow);
-  grid-column: 1;
-  grid-row: 1;
-  justify-self: end;
-  align-self: start;
-  position: sticky;
   box-sizing: border-box;
   background: var(--file-list-glass);
   border: 1px solid var(--file-list-glass-border);
@@ -1425,15 +1425,8 @@ pre,
   transform-origin: top right;
 }
 
-/* Always-visible chip at the far right of the file-header row. */
+/* Always-visible chip in the commit toolbar, below the pagination buttons. */
 .file-list-chip {
-  z-index: 24;
-  top: calc(
-    var(--sticky-top) + var(--commit-header-sticky-height, 0px) +
-      var(--diff-file-header-pad-y)
-  );
-  margin-top: var(--diff-file-header-pad-y);
-  margin-right: 1.1rem;
   width: max-content;
   min-width: var(--file-list-chip-slot);
   height: 1.6rem;
@@ -1485,23 +1478,22 @@ pre,
   color: var(--accent);
 }
 
+.file-list-anchor {
+  position: relative;
+  align-self: flex-end;
+}
+
 .file-list {
-  z-index: 25;
-  /* Sit just below sticky file headers; keep that offset while scrolling. */
-  top: calc(
-    var(--sticky-top) + var(--commit-header-sticky-height, 0px) +
-      var(--diff-file-header-clearance) + var(--file-list-below-header-gap)
-  );
-  margin-top: calc(
-    var(--diff-file-header-clearance) + var(--file-list-below-header-gap)
-  );
-  margin-right: 1.1rem;
+  position: absolute;
+  /* Open directly below the files chip, right-aligned with it. */
+  top: calc(100% + var(--file-list-below-header-gap));
+  right: 0;
+  z-index: 110;
   width: var(--file-list-width, max-content);
-  max-width: min(30rem, calc(100% - 2.2rem));
+  max-width: min(30rem, calc(100vw - 2.2rem));
   max-height: calc(
     100vh - var(--sticky-top) - var(--commit-header-sticky-height, 0px) -
-      var(--diff-file-header-clearance) - var(--file-list-below-header-gap) -
-      1.5rem
+      var(--file-list-below-header-gap) - 1.5rem
   );
   padding: 0.55rem 0.55rem 0.45rem;
   border-radius: 6px;
@@ -1821,10 +1813,6 @@ pre,
   gap: 1rem;
   padding: var(--diff-file-header-pad-y, 0.55rem) 1.1rem;
   padding-left: 0;
-  /* Clear the sticky files chip at the far right. */
-  padding-right: calc(
-    1.1rem + var(--file-list-chip-slot) + var(--file-list-chip-gap)
-  );
   border-bottom: 1px solid var(--border);
   font-family: var(--mono);
   font-size: 0.8rem;
@@ -2474,21 +2462,14 @@ pre,
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .commit-list,
-  .file-list-chip,
-  .file-list {
+  .commit-list {
     position: static;
     height: auto;
     max-height: 280px;
   }
 
-  .file-list-chip,
   .file-list {
-    order: -1;
-    width: 100%;
-    max-width: none;
-    margin: 0 0 0.75rem;
-    justify-self: stretch;
+    max-height: 280px;
   }
 
   .file-list-chip {

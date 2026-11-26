@@ -2085,55 +2085,125 @@ export function CommitReview({
               {formatCommitTime(commit.authoredAt)}
             </p>
           </div>
-          <div className="commit-nav-group">
-            <DiffStat {...sumDiffStats(files)} />
-            <button
-              type="button"
-              className="comment-bubble"
-              title="Comment on this commit"
-              aria-label="Comment on this commit"
-              onClick={() => {
-                setDraftCommit(true)
-                setDraftLine(null)
-                setDraftFilePath(null)
-                setBody('')
-              }}
-            >
-              <CommentBubbleIcon />
-              Comment
-            </button>
-            <button
-              type="button"
-              className={`reviewed-toggle${reviewed ? ' is-reviewed' : ''}`}
-              title={reviewed ? 'Mark as not reviewed' : 'Mark as reviewed'}
-              aria-label={reviewed ? 'Mark as not reviewed' : 'Mark as reviewed'}
-              aria-pressed={reviewed}
-              disabled={busy}
-              onClick={() => void toggleReviewed()}
-            >
-              <CheckboxIcon checked={reviewed} />
-              Reviewed
-            </button>
-            <div className="commit-nav">
+          <div className="commit-toolbar">
+            <div className="commit-nav-group">
+              <DiffStat {...sumDiffStats(files)} />
               <button
                 type="button"
-                className="btn ghost"
-                disabled={!(nav.canPrev ?? nav.index > 0)}
-                onClick={nav.onPrev}
+                className="comment-bubble"
+                title="Comment on this commit"
+                aria-label="Comment on this commit"
+                onClick={() => {
+                  setDraftCommit(true)
+                  setDraftLine(null)
+                  setDraftFilePath(null)
+                  setBody('')
+                }}
               >
-                Previous
+                <CommentBubbleIcon />
+                Comment
               </button>
-              <span className="commit-nav-index">
-                {nav.index + 1} / {nav.total}
-              </span>
               <button
                 type="button"
-                className="btn ghost"
-                disabled={!(nav.canNext ?? (nav.index >= 0 && nav.index < nav.total - 1))}
-                onClick={nav.onNext}
+                className={`reviewed-toggle${reviewed ? ' is-reviewed' : ''}`}
+                title={reviewed ? 'Mark as not reviewed' : 'Mark as reviewed'}
+                aria-label={reviewed ? 'Mark as not reviewed' : 'Mark as reviewed'}
+                aria-pressed={reviewed}
+                disabled={busy}
+                onClick={() => void toggleReviewed()}
               >
-                Next
+                <CheckboxIcon checked={reviewed} />
+                Reviewed
               </button>
+              <div className="commit-nav">
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={!(nav.canPrev ?? nav.index > 0)}
+                  onClick={nav.onPrev}
+                >
+                  Previous
+                </button>
+                <span className="commit-nav-index">
+                  {nav.index + 1} / {nav.total}
+                </span>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={!(nav.canNext ?? (nav.index >= 0 && nav.index < nav.total - 1))}
+                  onClick={nav.onNext}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+            <div
+              className="file-list-anchor"
+              style={
+                {
+                  '--file-list-width':
+                    fileListWidth > 0 ? `${fileListWidth}px` : 'max-content',
+                } as CSSProperties
+              }
+            >
+              <button
+                type="button"
+                className="file-list-chip"
+                aria-expanded={!fileListCollapsed && !fileListScrollHidden}
+                aria-label={chipCaretCollapsed ? 'Expand file list' : 'Collapse file list'}
+                title={chipCaretCollapsed ? 'Expand file list' : 'Collapse file list'}
+                onClick={onFileListChipClick}
+              >
+                <div className="file-list-heading">
+                  <h3>
+                    {files.length} {files.length === 1 ? 'file' : 'files'}
+                  </h3>
+                  <span className="file-list-toggle" aria-hidden="true">
+                    <svg
+                      className={`file-list-toggle-icon${chipCaretCollapsed ? ' is-collapsed' : ''}`}
+                      viewBox="0 0 16 16"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M6.5 3.25 11 8l-4.5 4.75"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </span>
+                </div>
+              </button>
+              {!fileListCollapsed ? (
+                <aside
+                  className={`file-list${fileListScrollHidden ? ' is-scroll-hidden' : ''}`}
+                  ref={fileListRef}
+                >
+                  <div className="file-list-heading">
+                    <h3>
+                      {files.length} {files.length === 1 ? 'file' : 'files'}
+                    </h3>
+                  </div>
+                  {files.length === 0 ? (
+                    <p className="empty">No files in this commit.</p>
+                  ) : (
+                    <FileTree
+                      nodes={fileTree}
+                      depth={0}
+                      activePath={activePath || undefined}
+                      expanded={expandedDirs}
+                      commentCounts={commentCounts}
+                      overflowHoverPath={nameHover?.path ?? null}
+                      onToggleDir={toggleDir}
+                      onSelectFile={selectFile}
+                      onNameHover={handleNameHover}
+                      onNameLeave={handleNameLeave}
+                    />
+                  )}
+                </aside>
+              ) : null}
             </div>
           </div>
         </div>
@@ -2190,14 +2260,7 @@ export function CommitReview({
         </div>
       </section>
 
-      <div
-        className="diff-layout"
-        style={
-          {
-            '--file-list-width': fileListWidth > 0 ? `${fileListWidth}px` : 'max-content',
-          } as CSSProperties
-        }
-      >
+      <div className="diff-layout">
         <div className="diff-files">
           {files.length === 0 ? (
             <p className="empty">No files in this commit.</p>
@@ -2252,64 +2315,6 @@ export function CommitReview({
             })
           )}
         </div>
-        <button
-          type="button"
-          className="file-list-chip"
-          aria-expanded={!fileListCollapsed && !fileListScrollHidden}
-          aria-label={chipCaretCollapsed ? 'Expand file list' : 'Collapse file list'}
-          title={chipCaretCollapsed ? 'Expand file list' : 'Collapse file list'}
-          onClick={onFileListChipClick}
-        >
-          <div className="file-list-heading">
-            <h3>
-              {files.length} {files.length === 1 ? 'file' : 'files'}
-            </h3>
-            <span className="file-list-toggle" aria-hidden="true">
-              <svg
-                className={`file-list-toggle-icon${chipCaretCollapsed ? ' is-collapsed' : ''}`}
-                viewBox="0 0 16 16"
-                aria-hidden="true"
-              >
-                <path
-                  d="M6.5 3.25 11 8l-4.5 4.75"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </span>
-          </div>
-        </button>
-        {!fileListCollapsed ? (
-          <aside
-            className={`file-list${fileListScrollHidden ? ' is-scroll-hidden' : ''}`}
-            ref={fileListRef}
-          >
-            <div className="file-list-heading">
-              <h3>
-                {files.length} {files.length === 1 ? 'file' : 'files'}
-              </h3>
-            </div>
-            {files.length === 0 ? (
-              <p className="empty">No files in this commit.</p>
-            ) : (
-              <FileTree
-                nodes={fileTree}
-                depth={0}
-                activePath={activePath || undefined}
-                expanded={expandedDirs}
-                commentCounts={commentCounts}
-                overflowHoverPath={nameHover?.path ?? null}
-                onToggleDir={toggleDir}
-                onSelectFile={selectFile}
-                onNameHover={handleNameHover}
-                onNameLeave={handleNameLeave}
-              />
-            )}
-          </aside>
-        ) : null}
       </div>
       {nameHover ? (
         <div
