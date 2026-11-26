@@ -2187,18 +2187,27 @@ pre,
   margin: 0;
 }
 
-.comment-compose.inline .compose-panel {
-  left: 5.5rem;
-  right: auto;
-  width: min(40rem, calc(100vw - 8rem));
+/* Line and file composers sit in the flow, so the code below shifts down. */
+.comment-compose.inline,
+.comment-compose.file-level {
+  height: auto;
+}
+
+.comment-compose.inline .compose-panel,
+.comment-compose.file-level .compose-panel {
+  position: static;
   box-sizing: border-box;
+  box-shadow: none;
+}
+
+.comment-compose.inline .compose-panel {
+  margin: 0.5rem 0.75rem 0.55rem 5.5rem;
+  max-width: min(40rem, calc(100vw - 8rem));
 }
 
 .comment-compose.file-level .compose-panel {
-  left: 0.85rem;
-  right: auto;
-  width: min(40rem, calc(100vw - 4rem));
-  box-sizing: border-box;
+  margin: 0.65rem 0.85rem;
+  max-width: min(40rem, calc(100vw - 4rem));
 }
 
 .comment-compose .compose-panel {
