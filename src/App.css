@@ -2065,12 +2065,30 @@ pre,
 /*
  * Enclosing declaration above a hunk. The rows have no background and use the
  * diff's own line numbers. The text is muted and has no syntax colors.
- * Spacer rows above and below the signature hold three dots in each
- * line-number column, right-aligned like the numbers.
  */
 .diff-line.scope-row .line-code {
   padding: 0 0.5rem;
   color: var(--muted);
+}
+/*
+ * Row of dots that marks hidden lines and reveals more of them when clicked.
+ * The dots sit in each line-number column, right-aligned like the numbers.
+ */
+.diff-line.gap-expander {
+  cursor: pointer;
+}
+.diff-line.gap-expander:hover,
+.diff-line.gap-expander:focus-visible {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.diff-line.gap-expander:hover .gutter,
+.diff-line.gap-expander:focus-visible .gutter {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+.diff-line.gap-expander:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .line-body {

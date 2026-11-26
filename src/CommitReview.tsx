@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -40,7 +39,13 @@ import {
   TrashIcon,
   UndoIcon,
 } from './icons'
-import { useHighlightedDiff, type LineTokens } from './highlight'
+import { loadSource, useHighlightedDiff, type LineTokens } from './highlight'
+import {
+  expandGaps,
+  sourceToLines,
+  type GapExpansion,
+  type GapExpansions,
+} from './expandGaps'
 import { countFileDiffStats, DiffStat, sumDiffStats } from './DiffStat'
 import {
   hideWhitespaceOnlyChanges,
@@ -484,18 +489,21 @@ function rangeSnippet(lines: DiffFile['lines'], startIdx: number, endIdx: number
   return parts.join('\n')
 }
 
-/**
- * Blank row above or below an enclosing signature. It has one set of three
- * dots in each line-number column, centered, to mark the lines hidden around
- * the signature.
- */
-function ScopeSpacer() {
-  return (
-    <div className="diff-line scope-spacer" aria-hidden="true">
-      <span className="gutter gutter-old">···</span>
-      <span className="gutter gutter-new">···</span>
-    </div>
-  )
+const NO_GAP_EXPANSIONS: GapExpansions = {}
+
+/** Reveal state for one file's hidden lines. Reset when the file's diff is replaced. */
+type GapReveal = {
+  file: DiffFile
+  gaps: GapExpansions
+  /** New side of the file; loaded on the first click. */
+  source: string[] | null
+}
+
+/** React key for a diff row that stays the same when rows above it are revealed. */
+function rowKey(line: DiffFile['lines'][number], idx: number): string {
+  if (line.kind === 'dots' && line.expand) return `dots:${line.expand.gapFrom}:${line.expand.edge}`
+  if (line.type === 'meta') return `meta:${idx}`
+  return `${line.type}:${line.oldLine ?? ''}:${line.newLine ?? ''}`
 }
 
 function LineCode({
@@ -1036,10 +1044,30 @@ function FileDiffSection({
   onNextComment: () => void
   onFirstComment: () => void
 }) {
+  const [reveal, setReveal] = useState<GapReveal | null>(null)
+  const gapExpansions = reveal?.file === file ? reveal.gaps : NO_GAP_EXPANSIONS
+  const gapSource = reveal?.file === file ? reveal.source : null
+
   const displayFile = useMemo(() => {
-    if (showWhitespace) return file
-    return { ...file, lines: hideWhitespaceOnlyChanges(file.lines) }
-  }, [file, showWhitespace])
+    const lines = showWhitespace ? file.lines : hideWhitespaceOnlyChanges(file.lines)
+    return { ...file, lines: expandGaps(lines, gapExpansions, gapSource) }
+  }, [file, showWhitespace, gapExpansions, gapSource])
+
+  async function expandGap(gapFrom: number, edge: keyof GapExpansion, amount: number) {
+    let source = gapSource
+    if (source === null) {
+      const text = await loadSource(commitSha, file.path, 'new')
+      if (text === null) return
+      source = sourceToLines(text)
+    }
+    const loadedSource = source
+    setReveal((prev) => {
+      const current = prev?.file === file ? prev.gaps : NO_GAP_EXPANSIONS
+      const gap = current[gapFrom] ?? { top: 0, bottom: 0 }
+      const nextGap = { ...gap, [edge]: gap[edge] + amount }
+      return { file, source: loadedSource, gaps: { ...current, [gapFrom]: nextGap } }
+    })
+  }
   const diffStrategyHint =
     DIFF_STRATEGY_OPTIONS.find((option) => option.value === diffStrategy)?.hint ?? ''
   const highlighted: LineTokens[] | null = useHighlightedDiff(displayFile, commitSha)
@@ -1376,27 +1404,43 @@ function FileDiffSection({
           <div className={`unified-diff${lineSelect ? ' is-selecting-lines' : ''}`}>
             <div className="unified-diff-content">
               {displayFile.lines.map((line, idx) => {
-                if (line.kind === 'scope') {
-                  const isFirstScope = displayFile.lines[idx - 1]?.kind !== 'scope'
-                  const isLastScope = displayFile.lines[idx + 1]?.kind !== 'scope'
+                if (line.kind === 'dots' && line.expand) {
+                  const { gapFrom, edge, amount } = line.expand
+                  const label = `Show ${amount} more ${amount === 1 ? 'line' : 'lines'}`
                   return (
-                    <Fragment key={idx}>
-                      {isFirstScope ? <ScopeSpacer /> : null}
-                      <div className="diff-line scope-row">
-                        <span className="gutter gutter-old">{line.oldLine ?? ''}</span>
-                        <span className="gutter gutter-new">{line.newLine ?? ''}</span>
-                        <pre className="line-code">{line.content || ' '}</pre>
-                      </div>
-                      {isLastScope ? <ScopeSpacer /> : null}
-                    </Fragment>
+                    <div
+                      key={rowKey(line, idx)}
+                      className="diff-line gap-expander"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={label}
+                      title={label}
+                      onClick={() => void expandGap(gapFrom, edge, amount)}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Enter' && e.key !== ' ') return
+                        e.preventDefault()
+                        void expandGap(gapFrom, edge, amount)
+                      }}
+                    >
+                      <span className="gutter gutter-old">···</span>
+                      <span className="gutter gutter-new">···</span>
+                    </div>
+                  )
+                }
+                if (line.kind === 'scope') {
+                  return (
+                    <div key={rowKey(line, idx)} className="diff-line scope-row">
+                      <span className="gutter gutter-old">{line.oldLine ?? ''}</span>
+                      <span className="gutter gutter-new">{line.newLine ?? ''}</span>
+                      <pre className="line-code">{line.content || ' '}</pre>
+                    </div>
                   )
                 }
                 if (line.type === 'meta') {
-                  // Hunk headers are only line numbers. A header that has no
-                  // enclosing declaration is hidden; the gap is not shown.
+                  // Hunk headers are only line numbers, so they are not shown.
                   if (line.content.startsWith('@@')) return null
                   return (
-                    <div key={idx} className="diff-line meta">
+                    <div key={rowKey(line, idx)} className="diff-line meta">
                       <span className="gutter gutter-old" />
                       <span className="gutter gutter-new" />
                       <pre className="line-code">{line.content}</pre>
@@ -1423,13 +1467,16 @@ function FileDiffSection({
                   idx >= hoveredDisplayRange.lo &&
                   idx <= hoveredDisplayRange.hi
                 const rangeHighlight = inDragSelect || inDraftRange
+                // Matched by line number, not row index: revealing lines above
+                // the box moves its row.
                 const showDraftCompose =
                   draftLine !== null &&
                   draftLine.path === file.path &&
-                  idx === draftLine.anchorIdx
+                  draftLine.lineType === line.type &&
+                  lineNo === draftLine.line
 
                 return (
-                  <div key={idx} className="diff-line-block">
+                  <div key={rowKey(line, idx)} className="diff-line-block">
                     <div
                       className={`diff-line ${line.type}${rangeHighlight ? ' is-line-range' : ''}${
                         inDragSelect || inDraftRange ? ' is-line-selecting' : ''

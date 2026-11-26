@@ -166,8 +166,25 @@ export type DiffLine = {
   content: string
   oldLine: number | null
   newLine: number | null
-  /** On `meta` rows only. `scope` rows copy the source of the declaration that encloses a hunk. */
-  kind?: 'scope'
+  /**
+   * On `meta` rows only. `gap` rows mark hidden lines (see `gap`). `scope` rows
+   * copy the source of the declaration that encloses a hunk.
+   */
+  kind?: 'scope' | 'gap'
+  gap?: DiffGap
+}
+
+/**
+ * Unchanged lines that the diff hides between two hunks, or after the last
+ * hunk. `from` and `to` are new-file line numbers (inclusive). A hidden line's
+ * old-file number is its new-file number plus `oldShift`.
+ */
+export type DiffGap = {
+  from: number
+  to: number
+  oldShift: number
+  /** True for the gap after the last hunk, which has no hunk below it. */
+  trailing?: boolean
 }
 
 export type DiffFile = {
@@ -224,17 +241,20 @@ export async function getCommitDiff(
 const STRUCTURAL_CONCURRENCY = 8
 
 /**
- * Adds the enclosing declaration to each hunk header of a text file, so a hunk
- * shows its method even when the header itself is out of view.
+ * Marks the hidden lines around each hunk of a text file, and adds the
+ * enclosing declaration to each hunk, so a hunk shows its method even when the
+ * method is out of view. A deleted file has one hunk with no hidden lines, so
+ * it is returned as it is.
  */
 async function scopeFileHunks(repoPath: string, sha: string, file: DiffFile): Promise<DiffFile> {
+  if (file.status === 'deleted') return file
   const hasHunks = file.lines.some((line) => line.type === 'meta' && line.content.startsWith('@@'))
   if (!hasHunks) return file
-  const side = file.status === 'deleted' ? 'old' : 'new'
-  const filePath = side === 'old' ? (file.oldPath ?? file.path) : file.path
-  const text = await getCommitFileSource(repoPath, sha, filePath, side)
+  const text = await getCommitFileSource(repoPath, sha, file.path, 'new')
   if (text === null || text.includes('\0')) return file
-  return { ...file, lines: withHunkScopes(file.lines, text.split(/\r?\n/), side) }
+  const fileLines = text.split(/\r?\n/)
+  if (fileLines.at(-1) === '') fileLines.pop()
+  return { ...file, lines: withHunkScopes(file.lines, fileLines) }
 }
 
 async function mapWithLimit<T, R>(
@@ -314,6 +334,8 @@ export function parseUnifiedDiff(diffText: string): DiffFile[] {
 
   for (const chunk of chunks) {
     const lines = chunk.split('\n')
+    // The newline that ends the chunk leaves an empty last element. It is not a context line.
+    if (lines.at(-1) === '') lines.pop()
     const header = lines[0] ?? ''
     const match = /^a\/(.+) b\/(.+)$/.exec(header)
     if (!match) continue

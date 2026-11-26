@@ -7,11 +7,11 @@
  * declaration is copied as written in the source, including its signature.
  *
  * Like `structuralDiff.ts`, it works for Python and brace languages without a
- * parser, so a guess can be wrong for unusual layouts. Callers keep the `@@`
- * header when no declaration is found.
+ * parser, so a guess can be wrong for unusual layouts. A hunk with no
+ * enclosing declaration still gets a `gap` row, without a signature.
  */
 
-import type { DiffLine } from './git.js'
+import type { DiffGap, DiffLine } from './git.js'
 
 /** Statements that open a block but do not declare a named scope. */
 const CONTROL_FLOW =
@@ -134,40 +134,95 @@ function newSideNumbers(
   return { oldLine: newLine + shift, newLine }
 }
 
-/** The rows that replace one hunk's `@@` header: the declaration's signature lines. */
-function scopeRows(
-  declaration: Declaration,
-  side: 'old' | 'new',
-  spans: HunkSpan[],
-): DiffLine[] {
+/** The rows that show a hunk's enclosing declaration: its signature lines. */
+function scopeRows(declaration: Declaration, spans: HunkSpan[]): DiffLine[] {
   return declaration.lines.map((text, offset) => {
-    const lineNo = declaration.lineIndex + offset + 1
-    const numbers =
-      side === 'old'
-        ? { oldLine: lineNo, newLine: null }
-        : newSideNumbers(lineNo, spans)
+    const numbers = newSideNumbers(declaration.lineIndex + offset + 1, spans)
     return { type: 'meta', content: text, ...numbers, kind: 'scope' }
   })
 }
 
 /**
- * Replaces each `@@` header with the declaration that encloses its hunk.
- * `fileLines` is the full text of one side of the file: the new side for most
- * files, the old side for deleted files. The hunk's start line is read from
- * that same side. Headers with no enclosing declaration are kept as they are.
+ * Returns the declaration that encloses the hunk starting at `hunkStart`
+ * (a new-file line number). The search starts on the line above the hunk, so a
+ * signature that the hunk already shows is not repeated. Returns null when the
+ * signature wraps into the hunk.
  */
-export function withHunkScopes(
-  lines: DiffLine[],
-  fileLines: string[],
-  side: 'old' | 'new',
-): DiffLine[] {
+function declarationAbove(fileLines: string[], hunkStart: number): Declaration | null {
+  const declaration = enclosingDeclaration(fileLines, hunkStart - 2)
+  if (declaration === null) return null
+  const lastSignatureLine = declaration.lineIndex + declaration.lines.length
+  return lastSignatureLine < hunkStart ? declaration : null
+}
+
+function gapRow(gap: DiffGap): DiffLine {
+  return { type: 'meta', content: '', oldLine: null, newLine: null, kind: 'gap', gap }
+}
+
+/**
+ * Replaces each `@@` header with a `gap` row, which marks the unchanged lines
+ * hidden above the hunk, followed by the signature of the declaration that
+ * encloses the hunk. A final `gap` row marks the lines hidden after the last
+ * hunk. A header with no hidden lines above its hunk is removed.
+ *
+ * `fileLines` is the text of the new side of the file, without a final empty
+ * line. Gap sizes come from the numbers on the diff rows, not from the `@@`
+ * headers, because the structural diff writes its own headers.
+ */
+export function withHunkScopes(lines: DiffLine[], fileLines: string[]): DiffLine[] {
   const spans = hunkSpans(lines)
-  return lines.flatMap((line) => {
-    const header = line.type === 'meta' ? HUNK_HEADER.exec(line.content) : null
-    if (!header) return [line]
-    const startLine = Number(side === 'old' ? header[1] : header[3])
-    const declaration = enclosingDeclaration(fileLines, startLine - 1)
-    if (declaration === null) return [line]
-    return scopeRows(declaration, side, spans)
-  })
+  const out: DiffLine[] = []
+  let lastOld = 0
+  let lastNew = 0
+  // True when the last row seen has both an old and a new number, so the two
+  // files are in step and a hidden line's old number is its new number + shift.
+  let inStep = true
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx]!
+    const isHeader = line.type === 'meta' && HUNK_HEADER.test(line.content)
+    if (!isHeader) {
+      out.push(line)
+      if (line.type !== 'meta') {
+        if (line.oldLine !== null) lastOld = line.oldLine
+        if (line.newLine !== null) lastNew = line.newLine
+        inStep = line.oldLine !== null && line.newLine !== null
+      }
+      continue
+    }
+
+    const first = lines[idx + 1]
+    if (!first || first.type === 'meta') {
+      out.push(line)
+      continue
+    }
+    const hiddenCount =
+      first.oldLine !== null
+        ? first.oldLine - lastOld - 1
+        : first.newLine !== null
+          ? first.newLine - lastNew - 1
+          : 0
+    if (!inStep || hiddenCount <= 0) continue
+
+    const gap: DiffGap = {
+      from: lastNew + 1,
+      to: lastNew + hiddenCount,
+      oldShift: lastOld - lastNew,
+    }
+    out.push(gapRow(gap))
+    const declaration = declarationAbove(fileLines, gap.to + 1)
+    if (declaration !== null) out.push(...scopeRows(declaration, spans))
+  }
+
+  if (inStep && lastNew > 0 && lastNew < fileLines.length) {
+    out.push(
+      gapRow({
+        from: lastNew + 1,
+        to: fileLines.length,
+        oldShift: lastOld - lastNew,
+        trailing: true,
+      }),
+    )
+  }
+  return out
 }

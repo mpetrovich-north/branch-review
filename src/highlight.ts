@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   bundledLanguagesInfo,
   createHighlighter,
@@ -170,9 +170,13 @@ function highlightHunk(
 
 const sourceCache = new Map<string, Promise<string | null>>()
 
+function sourceKey(sha: string, path: string, side: 'old' | 'new'): string {
+  return `${getActiveRepoPath() ?? ''}\0${sha}\0${side}\0${path}`
+}
+
 /** Whole-file text on one side of a commit; null when absent or unreadable. */
-function loadSource(sha: string, path: string, side: 'old' | 'new'): Promise<string | null> {
-  const key = `${getActiveRepoPath() ?? ''}\0${sha}\0${side}\0${path}`
+export function loadSource(sha: string, path: string, side: 'old' | 'new'): Promise<string | null> {
+  const key = sourceKey(sha, path, side)
   let cached = sourceCache.get(key)
   if (!cached) {
     cached = fetchCommitFileSource(sha, path, side).catch(() => {
@@ -190,38 +194,74 @@ function tokensMatchContent(tokens: ThemedToken[] | undefined, content: string):
   return text === content.replace(/\r$/, '')
 }
 
+/** Syntax tokens for each line of one side of a file, indexed by line number - 1. */
+type SideTokens = ThemedToken[][]
+
+/** Tokens for the whole file on each side of a commit. */
+type FileTokens = { oldTokens: SideTokens; newTokens: SideTokens }
+
+const sideTokensCache = new Map<string, SideTokens>()
+
+/** Tokenizes one side of a file once, so a changed diff does not tokenize it again. */
+function tokenizeSide(
+  sha: string,
+  path: string,
+  side: 'old' | 'new',
+  source: string,
+  lang: string,
+  highlighter: Highlighter,
+): SideTokens {
+  const key = `${sourceKey(sha, path, side)}\0${lang}`
+  let cached = sideTokensCache.get(key)
+  if (!cached) {
+    cached = tokenize(source, lang, highlighter)
+    sideTokensCache.set(key, cached)
+  }
+  return cached
+}
+
 /**
- * Highlight a diff using the whole file on each side as grammar context, so a
- * hunk that starts inside a docstring or block comment still tokenizes
- * correctly. Returns null when a source is missing or a tokenized line does not
- * match its diff line; the caller then falls back to per-hunk highlighting.
+ * Tokenizes the whole file on each side as grammar context, so a hunk that
+ * starts inside a docstring or block comment still tokenizes correctly.
+ * Returns null when a source is missing.
  */
-async function highlightWithFullFile(
-  file: DiffFile,
+async function loadFileTokens(
+  path: string,
+  oldPath: string | null,
   sha: string,
   lang: string,
   highlighter: Highlighter,
-): Promise<LineTokens[] | null> {
-  const needsOld = file.lines.some((line) => line.type === 'removed')
-  const needsNew = file.lines.some((line) => line.type !== 'removed' && line.type !== 'meta')
-
+  needsOld: boolean,
+  needsNew: boolean,
+): Promise<FileTokens | null> {
+  const oldSourcePath = oldPath ?? path
   const [oldSource, newSource] = await Promise.all([
-    needsOld ? loadSource(sha, file.oldPath ?? file.path, 'old') : null,
-    needsNew ? loadSource(sha, file.path, 'new') : null,
+    needsOld ? loadSource(sha, oldSourcePath, 'old') : null,
+    needsNew ? loadSource(sha, path, 'new') : null,
   ])
   if ((needsOld && oldSource === null) || (needsNew && newSource === null)) return null
+  return {
+    oldTokens:
+      oldSource === null ? [] : tokenizeSide(sha, oldSourcePath, 'old', oldSource, lang, highlighter),
+    newTokens:
+      newSource === null ? [] : tokenizeSide(sha, path, 'new', newSource, lang, highlighter),
+  }
+}
 
-  const oldTokens = oldSource === null ? [] : tokenize(oldSource, lang, highlighter)
-  const newTokens = newSource === null ? [] : tokenize(newSource, lang, highlighter)
-
+/**
+ * Looks up the tokens of each diff row in the whole-file tokens. Returns null
+ * when a tokenized line does not match its diff row; the caller then falls
+ * back to per-hunk highlighting.
+ */
+function tokensFromFileTokens(lines: DiffFile['lines'], fileTokens: FileTokens): LineTokens[] | null {
   const out: LineTokens[] = []
-  for (const line of file.lines) {
+  for (const line of lines) {
     if (line.type === 'meta') {
       out.push(null)
       continue
     }
     const lineNumber = line.type === 'removed' ? line.oldLine : line.newLine
-    const sideTokens = line.type === 'removed' ? oldTokens : newTokens
+    const sideTokens = line.type === 'removed' ? fileTokens.oldTokens : fileTokens.newTokens
     const tokens = lineNumber === null ? undefined : sideTokens[lineNumber - 1]
     if (!tokensMatchContent(tokens, line.content)) return null
     out.push(tokens ?? null)
@@ -258,50 +298,79 @@ function highlightPerHunk(
   return out
 }
 
-/**
- * Highlights a unified diff. Prefers tokenizing the whole file on each side so
- * the visible context window does not change the grammar state; falls back to
- * per-hunk tokenizing when the full files are unavailable. Returns null when
- * the path has no language or highlighting fails (caller shows plain text).
- */
-export async function highlightDiffFile(
-  file: DiffFile,
+/** What a diff file needs to be highlighted, once the language and sources are loaded. */
+type Highlighting = {
+  path: string
+  sha: string
+  lang: string
+  highlighter: Highlighter
+  /** Null when a source is missing; rows are then tokenized hunk by hunk. */
+  fileTokens: FileTokens | null
+}
+
+/** Loads the language, the highlighter, and the whole-file tokens for one diff file. */
+async function prepareHighlighting(
+  path: string,
+  oldPath: string | null,
   sha: string,
-): Promise<LineTokens[] | null> {
-  const lang = languageForPath(file.path)
+  needsOld: boolean,
+  needsNew: boolean,
+): Promise<Highlighting | null> {
+  const lang = languageForPath(path)
   if (!lang) return null
   if (!(await ensureLanguage(lang))) return null
 
   const highlighter = await getHighlighter()
-
+  let fileTokens: FileTokens | null = null
   try {
-    const full = await highlightWithFullFile(file, sha, lang, highlighter)
-    if (full) return full
+    fileTokens = await loadFileTokens(path, oldPath, sha, lang, highlighter, needsOld, needsNew)
   } catch {
-    /* fall through to per-hunk highlighting */
+    /* fall back to per-hunk highlighting */
   }
-  return highlightPerHunk(file, lang, highlighter)
+  return { path, sha, lang, highlighter, fileTokens }
 }
 
-/** Async highlight for one diff file; null while loading or when unavailable. */
+/**
+ * Tokens for each row of a diff file. Prefers the whole-file tokens, so the
+ * visible context window does not change the grammar state; falls back to
+ * per-hunk tokenizing when they do not match the rows.
+ */
+function tokensForLines(file: DiffFile, highlighting: Highlighting): LineTokens[] | null {
+  if (highlighting.fileTokens) {
+    const full = tokensFromFileTokens(file.lines, highlighting.fileTokens)
+    if (full) return full
+  }
+  return highlightPerHunk(file, highlighting.lang, highlighting.highlighter)
+}
+
+/**
+ * Highlights one diff file; null while loading or when the path has no
+ * language (the caller shows plain text). The tokens for the whole file load
+ * once. A change to the rows, such as revealing more context, is then
+ * highlighted in the same render, so revealed rows do not flash unstyled.
+ */
 export function useHighlightedDiff(file: DiffFile, sha: string): LineTokens[] | null {
-  const [state, setState] = useState<{
-    path: string
-    lines: DiffFile['lines']
-    tokens: LineTokens[] | null
-  } | null>(null)
+  const { path, oldPath, lines } = file
+  const needsOld = lines.some((line) => line.type === 'removed')
+  const needsNew = lines.some((line) => line.type !== 'removed' && line.type !== 'meta')
+  const [highlighting, setHighlighting] = useState<Highlighting | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    void highlightDiffFile(file, sha).then((result) => {
-      if (cancelled) return
-      setState({ path: file.path, lines: file.lines, tokens: result })
+    void prepareHighlighting(path, oldPath, sha, needsOld, needsNew).then((result) => {
+      if (!cancelled) setHighlighting(result)
     })
     return () => {
       cancelled = true
     }
-  }, [file, sha])
+  }, [path, oldPath, sha, needsOld, needsNew])
 
-  if (state?.path !== file.path || state.lines !== file.lines) return null
-  return state.tokens
+  return useMemo(() => {
+    if (!highlighting || highlighting.path !== path || highlighting.sha !== sha) return null
+    try {
+      return tokensForLines(file, highlighting)
+    } catch {
+      return null
+    }
+  }, [highlighting, path, sha, file])
 }

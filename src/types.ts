@@ -88,13 +88,42 @@ export type DiffStatCounts = {
   removed: number
 }
 
+/**
+ * Unchanged lines that the diff hides between two hunks, or after the last
+ * hunk. `from` and `to` are new-file line numbers (inclusive). A hidden line's
+ * old-file number is its new-file number plus `oldShift`.
+ */
+export type DiffGap = {
+  from: number
+  to: number
+  oldShift: number
+  /** True for the gap after the last hunk, which has no hunk below it. */
+  trailing?: boolean
+}
+
+/** What one click on a `dots` row reveals. */
+export type DiffExpand = {
+  /** `from` of the gap this row belongs to. */
+  gapFrom: number
+  /** The end of the hidden lines that the click reveals from. */
+  edge: 'top' | 'bottom'
+  /** How many lines the click reveals. */
+  amount: number
+}
+
 export type DiffLine = {
   type: 'added' | 'removed' | 'unchanged' | 'meta'
   content: string
   oldLine: number | null
   newLine: number | null
-  /** On `meta` rows only. `scope` rows copy the source of the declaration that encloses a hunk. */
-  kind?: 'scope'
+  /**
+   * On `meta` rows only. `gap` rows mark hidden lines (see `gap`). `scope` rows
+   * copy the source of the declaration that encloses a hunk. `dots` rows are
+   * made in the browser, from `gap` rows, and reveal hidden lines when clicked.
+   */
+  kind?: 'scope' | 'gap' | 'dots'
+  gap?: DiffGap
+  expand?: DiffExpand
 }
 
 export type DiffFile = {
