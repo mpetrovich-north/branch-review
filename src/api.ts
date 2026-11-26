@@ -14,6 +14,9 @@ const REPO_ROOT_STORAGE_KEY = 'branch-review.repoRoot'
 
 let activeRepoPath: string | null = null
 
+/** Branches this tab last loaded; config.json is shared, so another tab can move it. */
+let activeReview: { reviewBranch: string; baseBranch: string } | null = null
+
 function readStorage(storage: Storage, key: string): string | null {
   try {
     return storage.getItem(key)
@@ -38,6 +41,7 @@ export function getActiveRepoPath(): string | null {
 /** Per-tab only — never localStorage, which is shared across tabs. */
 export function setActiveRepoPath(repoPath: string | null): void {
   activeRepoPath = repoPath
+  activeReview = null
   writeStorage(sessionStorage, REPO_STORAGE_KEY, repoPath)
   // Drop the old shared key so a refresh cannot adopt another tab's repo.
   writeStorage(localStorage, REPO_STORAGE_KEY, null)
@@ -70,6 +74,10 @@ async function request<T>(apiPath: string, init?: RequestInit): Promise<T> {
   }
   if (activeRepoPath) {
     headers['X-Repo-Path'] = activeRepoPath
+  }
+  if (activeReview) {
+    headers['X-Review-Branch'] = encodeURIComponent(activeReview.reviewBranch)
+    headers['X-Base-Branch'] = encodeURIComponent(activeReview.baseBranch)
   }
 
   const res = await fetch(withRepo(apiPath), {
@@ -189,13 +197,15 @@ export function saveConfig(config: ReviewConfig) {
   })
 }
 
-export function fetchCommits() {
-  return request<{
+export async function fetchCommits() {
+  const result = await request<{
     baseBranch: string
     reviewBranch: string
     commits: CommitSummary[]
     stats: DiffStatCounts
   }>('/api/commits')
+  activeReview = { reviewBranch: result.reviewBranch, baseBranch: result.baseBranch }
+  return result
 }
 
 export function fetchDiff(sha: string) {

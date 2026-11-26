@@ -32,7 +32,7 @@ import {
   parseScanRoot,
 } from './repos.js'
 import { pickDirectory } from './pick-directory.js'
-import { configSchema } from './schema.js'
+import { configSchema, type ReviewConfig } from './schema.js'
 
 const initialScan = parseScanRoot()
 /** Roots used for the repo dropdown / scan listing (last tab that set them). */
@@ -83,6 +83,45 @@ async function resolveRepo(req: express.Request): Promise<string> {
       status: 400,
     })
   }
+}
+
+function decodedHeader(req: express.Request, name: string): string | undefined {
+  const raw = req.header(name)
+  return raw ? decodeURIComponent(raw) : undefined
+}
+
+/**
+ * Writes go to the comments file for config.reviewBranch. Rejects the write when
+ * the client says it shows other branches (another tab changed config.json).
+ * Clients that send no branch headers (scripts, curl) are not checked.
+ */
+async function readConfigForWrite(
+  req: express.Request,
+  repoPath: string,
+): Promise<ReviewConfig> {
+  const config = await readConfig(repoPath)
+  if (!isConfigReady(config)) {
+    throw Object.assign(new Error('Set reviewBranch and baseBranch in config first'), {
+      status: 400,
+    })
+  }
+  const clientReviewBranch = decodedHeader(req, 'x-review-branch')
+  const clientBaseBranch = decodedHeader(req, 'x-base-branch')
+  const reviewBranchMoved =
+    clientReviewBranch !== undefined && clientReviewBranch !== config.reviewBranch
+  const baseBranchMoved =
+    clientBaseBranch !== undefined && clientBaseBranch !== config.baseBranch
+  if (reviewBranchMoved || baseBranchMoved) {
+    throw Object.assign(
+      new Error(
+        `Not saved: this tab shows ${clientReviewBranch} against ${clientBaseBranch}, ` +
+          `but the review config is now ${config.reviewBranch} against ${config.baseBranch}. ` +
+          'Another tab may have changed it. Reload this tab and try again.',
+      ),
+      { status: 409 },
+    )
+  }
+  return config
 }
 
 app.get(
@@ -281,11 +320,7 @@ app.post(
   '/api/comments',
   asyncHandler(async (req, res) => {
     const repoPath = await resolveRepo(req)
-    const config = await readConfig(repoPath)
-    if (!isConfigReady(config)) {
-      res.status(400).json({ error: 'Set reviewBranch and baseBranch in config first' })
-      return
-    }
+    const config = await readConfigForWrite(req, repoPath)
     const file = await addComment(repoPath, config.reviewBranch, config.baseBranch, req.body)
     res.status(201).json(file)
   }),
@@ -295,11 +330,7 @@ app.patch(
   '/api/comments/:id',
   asyncHandler(async (req, res) => {
     const repoPath = await resolveRepo(req)
-    const config = await readConfig(repoPath)
-    if (!isConfigReady(config)) {
-      res.status(400).json({ error: 'Set reviewBranch and baseBranch in config first' })
-      return
-    }
+    const config = await readConfigForWrite(req, repoPath)
     const file = await updateComment(
       repoPath,
       config.reviewBranch,
@@ -315,11 +346,7 @@ app.delete(
   '/api/comments/:id',
   asyncHandler(async (req, res) => {
     const repoPath = await resolveRepo(req)
-    const config = await readConfig(repoPath)
-    if (!isConfigReady(config)) {
-      res.status(400).json({ error: 'Set reviewBranch and baseBranch in config first' })
-      return
-    }
+    const config = await readConfigForWrite(req, repoPath)
     const file = await deleteComment(
       repoPath,
       config.reviewBranch,
@@ -334,11 +361,7 @@ app.put(
   '/api/message-edits/:sha',
   asyncHandler(async (req, res) => {
     const repoPath = await resolveRepo(req)
-    const config = await readConfig(repoPath)
-    if (!isConfigReady(config)) {
-      res.status(400).json({ error: 'Set reviewBranch and baseBranch in config first' })
-      return
-    }
+    const config = await readConfigForWrite(req, repoPath)
     const file = await upsertMessageEdit(
       repoPath,
       config.reviewBranch,
@@ -354,11 +377,7 @@ app.put(
   '/api/reviewed/:sha',
   asyncHandler(async (req, res) => {
     const repoPath = await resolveRepo(req)
-    const config = await readConfig(repoPath)
-    if (!isConfigReady(config)) {
-      res.status(400).json({ error: 'Set reviewBranch and baseBranch in config first' })
-      return
-    }
+    const config = await readConfigForWrite(req, repoPath)
     const file = await setReviewed(
       repoPath,
       config.reviewBranch,
