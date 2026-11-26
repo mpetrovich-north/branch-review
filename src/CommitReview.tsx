@@ -943,6 +943,7 @@ function FileTree({
 
 function FileDiffSection({
   file,
+  commitSha,
   lineComments,
   fileComments,
   draftLine,
@@ -969,6 +970,8 @@ function FileDiffSection({
   onFirstComment,
 }: {
   file: DiffFile
+  /** Commit the diff belongs to; used to load whole files for highlighting. */
+  commitSha: string
   lineComments: LineComment[]
   fileComments: FileComment[]
   draftLine: {
@@ -1015,7 +1018,7 @@ function FileDiffSection({
     if (showWhitespace) return file
     return { ...file, lines: hideWhitespaceOnlyChanges(file.lines) }
   }, [file, showWhitespace])
-  const highlighted: LineTokens[] | null = useHighlightedDiff(displayFile)
+  const highlighted: LineTokens[] | null = useHighlightedDiff(displayFile, commitSha)
   const [expanded, setExpanded] = useState(true)
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null)
 
@@ -2206,6 +2209,7 @@ export function CommitReview({
               <FileDiffSection
                 key={`${commit.sha}:${file.path}`}
                 file={file}
+                commitSha={commit.sha}
                 lineComments={lineComments.filter((c) => c.path === file.path)}
                 fileComments={comments.filter(
                   (c): c is FileComment =>

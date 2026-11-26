@@ -202,6 +202,19 @@ export function fetchDiff(sha: string) {
   return request<{ sha: string; files: DiffFile[] }>(`/api/commits/${sha}/diff`)
 }
 
+/** Whole-file text on one side of a commit, or null when absent on that side. */
+export async function fetchCommitFileSource(
+  sha: string,
+  path: string,
+  side: 'old' | 'new',
+): Promise<string | null> {
+  const query = `path=${encodeURIComponent(path)}&side=${side}`
+  const result = await request<{ content: string | null }>(
+    `/api/commits/${sha}/source?${query}`,
+  )
+  return result.content
+}
+
 export function fetchComments() {
   return request<CommentsFile>('/api/comments')
 }

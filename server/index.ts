@@ -7,6 +7,7 @@ import {
   detectDefaultBranch,
   getCheckedOutBranch,
   getCommitDiff,
+  getCommitFileSource,
   getRangeDiffStat,
   GitError,
   inferStackBaseBranch,
@@ -233,6 +234,22 @@ app.get(
       commits,
       stats,
     })
+  }),
+)
+
+app.get(
+  '/api/commits/:sha/source',
+  asyncHandler(async (req, res) => {
+    const repoPath = await resolveRepo(req)
+    const sha = String(req.params.sha)
+    const filePath = String(req.query.path ?? '')
+    const side = req.query.side === 'old' ? 'old' : 'new'
+    if (!/^[0-9a-f]{7,64}$/i.test(sha) || !filePath) {
+      res.status(400).json({ error: 'Valid sha and path are required' })
+      return
+    }
+    const content = await getCommitFileSource(repoPath, sha, filePath, side)
+    res.json({ sha, path: filePath, side, content })
   }),
 )
 

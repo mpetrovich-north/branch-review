@@ -183,6 +183,26 @@ export async function getCommitDiff(repoPath: string, sha: string): Promise<Diff
   return parseUnifiedDiff(stdout)
 }
 
+/**
+ * Full text of a file on one side of a commit: `new` is the file at the commit,
+ * `old` is the file at its first parent. Returns null when the file does not
+ * exist on that side (added/deleted file, root commit) or git cannot read it.
+ * The client uses this to highlight a diff with the whole file as context.
+ */
+export async function getCommitFileSource(
+  repoPath: string,
+  sha: string,
+  filePath: string,
+  side: 'old' | 'new',
+): Promise<string | null> {
+  const rev = side === 'new' ? `${sha}:${filePath}` : `${sha}^:${filePath}`
+  try {
+    return await git(repoPath, ['show', rev])
+  } catch {
+    return null
+  }
+}
+
 /** Net line adds/removes for review tip vs base (three-dot range). */
 export async function getRangeDiffStat(
   repoPath: string,
