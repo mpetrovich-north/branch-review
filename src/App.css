@@ -758,7 +758,7 @@ pre,
   background: transparent;
   padding: 0.55rem 0.85rem;
   display: grid;
-  grid-template-columns: 1.25rem 1fr;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
   grid-template-rows: auto auto;
   gap: 0.1rem 0.5rem;
   cursor: pointer;
@@ -820,6 +820,8 @@ pre,
 .commit-list .subject {
   font-size: 0.85rem;
   color: inherit;
+  /* Break very long unbroken words instead of widening the list. */
+  overflow-wrap: anywhere;
 }
 
 .commit-list .sha-row {
@@ -978,6 +980,7 @@ pre,
   margin: 0;
   font-size: 1.05rem;
   letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
 }
 
 /* Out-of-flow chip: bottom-right inset, sharing the parent right/bottom borders. */
@@ -1346,6 +1349,7 @@ pre,
   line-height: 1.4;
   font-family: var(--mono);
   width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .commit-body-toggle {
