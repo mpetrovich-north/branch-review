@@ -1,6 +1,5 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import cors from 'cors'
 import express from 'express'
 import {
   branchExists,
@@ -17,12 +16,16 @@ import {
 } from './git.js'
 import {
   addComment,
+  addCommentReply,
   deleteComment,
+  deleteCommentReply,
+  updateCommentReply,
   isConfigReady,
   readComments,
   readConfig,
   setReviewed,
   updateComment,
+  updateComments,
   upsertMessageEdit,
   writeConfig,
 } from './review-store.js'
@@ -33,7 +36,16 @@ import {
   parseScanRoot,
 } from './repos.js'
 import { pickDirectory } from './pick-directory.js'
-import { configSchema, type ReviewConfig } from './schema.js'
+import { localOnly } from './local-only.js'
+import { detectDrivers } from './apply/doctor.js'
+import { applyReviewFixes } from './apply/cleanup-commits.js'
+import { reanchorReviewLineComments } from './apply/reanchor-review-comments.js'
+import {
+  kickApplyForRepo,
+  registerApplyRepo,
+  startApplyOrchestrator,
+} from './apply/orchestrator.js'
+import { bulkUpdateCommentsSchema, configSchema, type ReviewConfig } from './schema.js'
 
 const initialScan = parseScanRoot()
 /** Roots used for the repo dropdown / scan listing (last tab that set them). */
@@ -47,8 +59,17 @@ let fromCli = initialScan.fromCli
 const port = Number(process.env.PORT ?? 8787)
 
 const app = express()
-app.use(cors())
+// No CORS: the UI is served from this server (or proxied by Vite in dev).
+app.use(localOnly(port))
 app.use(express.json({ limit: '2mb' }))
+
+app.use((req, _res, next) => {
+  const raw = req.header('x-repo-path') ?? req.query.repo
+  if (raw != null && String(raw).trim() !== '') {
+    registerApplyRepo(String(raw))
+  }
+  next()
+})
 
 function asyncHandler(
   fn: (req: express.Request, res: express.Response) => Promise<void>,
@@ -134,6 +155,14 @@ app.get(
       allowedRoots,
       fromCli,
     })
+  }),
+)
+
+/** Which agent CLIs the server can drive here, and which one it would pick. */
+app.get(
+  '/api/apply/drivers',
+  asyncHandler(async (req, res) => {
+    res.json(await detectDrivers({ refresh: req.query.refresh === '1' }))
   }),
 )
 
@@ -335,6 +364,30 @@ app.post(
 )
 
 app.patch(
+  '/api/comments',
+  asyncHandler(async (req, res) => {
+    const repoPath = await resolveRepo(req)
+    const config = await readConfig(repoPath)
+    if (!isConfigReady(config)) {
+      res.status(400).json({ error: 'Set reviewBranch and baseBranch in config first' })
+      return
+    }
+    const { ids, ...patch } = bulkUpdateCommentsSchema.parse(req.body)
+    const file = await updateComments(
+      repoPath,
+      config.reviewBranch,
+      config.baseBranch,
+      ids,
+      patch,
+    )
+    if (patch.dispatched === true) {
+      kickApplyForRepo(repoPath)
+    }
+    res.json(file)
+  }),
+)
+
+app.patch(
   '/api/comments/:id',
   asyncHandler(async (req, res) => {
     const repoPath = await resolveRepo(req)
@@ -345,6 +398,58 @@ app.patch(
       config.baseBranch,
       String(req.params.id),
       req.body,
+    )
+    if (req.body?.dispatched === true) {
+      kickApplyForRepo(repoPath)
+    }
+    res.json(file)
+  }),
+)
+
+app.post(
+  '/api/comments/:id/replies',
+  asyncHandler(async (req, res) => {
+    const repoPath = await resolveRepo(req)
+    const config = await readConfigForWrite(req, repoPath)
+    const file = await addCommentReply(
+      repoPath,
+      config.reviewBranch,
+      config.baseBranch,
+      String(req.params.id),
+      req.body,
+    )
+    res.json(file)
+  }),
+)
+
+app.patch(
+  '/api/comments/:id/replies/:replyId',
+  asyncHandler(async (req, res) => {
+    const repoPath = await resolveRepo(req)
+    const config = await readConfigForWrite(req, repoPath)
+    const file = await updateCommentReply(
+      repoPath,
+      config.reviewBranch,
+      config.baseBranch,
+      String(req.params.id),
+      String(req.params.replyId),
+      req.body,
+    )
+    res.json(file)
+  }),
+)
+
+app.delete(
+  '/api/comments/:id/replies/:replyId',
+  asyncHandler(async (req, res) => {
+    const repoPath = await resolveRepo(req)
+    const config = await readConfigForWrite(req, repoPath)
+    const file = await deleteCommentReply(
+      repoPath,
+      config.reviewBranch,
+      config.baseBranch,
+      String(req.params.id),
+      String(req.params.replyId),
     )
     res.json(file)
   }),
@@ -397,6 +502,36 @@ app.put(
   }),
 )
 
+app.post(
+  '/api/cleanup-commits',
+  asyncHandler(async (req, res) => {
+    const repoPath = await resolveRepo(req)
+    await readConfigForWrite(req, repoPath)
+    const result = await applyReviewFixes(repoPath)
+    res.json(result)
+  }),
+)
+
+app.post(
+  '/api/apply-review-fixes',
+  asyncHandler(async (req, res) => {
+    const repoPath = await resolveRepo(req)
+    await readConfigForWrite(req, repoPath)
+    const result = await applyReviewFixes(repoPath)
+    res.json(result)
+  }),
+)
+
+app.post(
+  '/api/reanchor-comments',
+  asyncHandler(async (req, res) => {
+    const repoPath = await resolveRepo(req)
+    await readConfigForWrite(req, repoPath)
+    const result = await reanchorReviewLineComments(repoPath)
+    res.json(result)
+  }),
+)
+
 app.use(
   (
     err: unknown,
@@ -419,7 +554,11 @@ app.use(
       return
     }
     console.error(err)
-    res.status(500).json({ error: 'Internal server error' })
+    const message =
+      err instanceof Error && err.message.trim().length > 0
+        ? err.message
+        : 'Internal server error'
+    res.status(500).json({ error: message })
   },
 )
 
@@ -440,6 +579,8 @@ async function main() {
       res.sendFile('index.html', { root: dist })
     })
   }
+
+  startApplyOrchestrator()
 
   app.listen(port, () => {
     console.log(`branch-review listening on http://localhost:${port}`)
