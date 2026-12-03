@@ -1,0 +1,188 @@
+import { access } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { getRepoRoot } from '../git.js'
+
+const execFileAsync = promisify(execFile)
+
+const WORKTREE_DIR = 'auto-apply'
+const REVIEW_PUBLISH_DIR = 'review-publish'
+
+/** Path where the agent edits without touching the user's main checkout. */
+export function applyWorktreePath(repoPath: string): string {
+  return path.join(repoPath, '.branch-review', 'worktrees', WORKTREE_DIR)
+}
+
+async function worktreeRegistered(repoPath: string, worktreePath: string): Promise<boolean> {
+  const { stdout } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], {
+    cwd: repoPath,
+  })
+  return stdout.includes(worktreePath)
+}
+
+/**
+ * Ensures an isolated worktree checked out to `reviewBranch` for agent edits.
+ * Creates `branch-review/auto-apply` when missing.
+ */
+export async function ensureApplyWorktree(repoPath: string, reviewBranch: string): Promise<string> {
+  const root = await getRepoRoot(repoPath)
+  const worktreePath = applyWorktreePath(root)
+
+  let exists = false
+  try {
+    await access(worktreePath)
+    exists = true
+  } catch {
+    exists = false
+  }
+
+  if (exists && (await worktreeRegistered(root, worktreePath))) {
+    return worktreePath
+  }
+
+  await execFileAsync('git', ['worktree', 'add', '-B', 'branch-review/auto-apply', worktreePath, reviewBranch], {
+    cwd: root,
+  })
+
+  return worktreePath
+}
+
+const APPLY_WORKTREE_BRANCH = 'branch-review/auto-apply'
+
+/**
+ * Realigns the agent apply worktree with `reviewBranch` while keeping it on
+ * `branch-review/auto-apply` (that branch must not be checked out elsewhere).
+ */
+export async function syncApplyWorktreeToReviewBranch(
+  worktreePath: string,
+  reviewBranch: string,
+): Promise<void> {
+  const current = await currentBranch(worktreePath)
+  if (current !== APPLY_WORKTREE_BRANCH) {
+    await execFileAsync('git', ['checkout', APPLY_WORKTREE_BRANCH], { cwd: worktreePath })
+  }
+  await execFileAsync('git', ['reset', '--hard', reviewBranch], { cwd: worktreePath })
+}
+
+/** True when the apply worktree has unstaged, staged, or untracked edits. */
+export async function applyWorktreeHasLocalChanges(worktreePath: string): Promise<boolean> {
+  const { stdout } = await execFileAsync('git', ['status', '--porcelain'], { cwd: worktreePath })
+  return stdout.trim() !== ''
+}
+
+/**
+ * Checks out `branch` in this worktree and moves it to the branch ref.
+ * Used for the publish worktree so cherry-picks advance the review branch.
+ */
+async function reviewBranchLockedInMain(root: string, branch: string): Promise<boolean> {
+  const mainBranch = await currentBranch(root)
+  return mainBranch === branch
+}
+
+export async function syncWorktreeToBranch(
+  worktreePath: string,
+  branch: string,
+  repoRoot?: string,
+): Promise<void> {
+  // Server-owned worktrees: drop local edits before checkout (user clone is unaffected).
+  await execFileAsync('git', ['reset', '--hard'], { cwd: worktreePath })
+  await execFileAsync('git', ['clean', '-fd'], { cwd: worktreePath })
+  const useDetached = repoRoot ? await reviewBranchLockedInMain(repoRoot, branch) : false
+  if (useDetached) {
+    await execFileAsync('git', ['checkout', '--detach', branch], { cwd: worktreePath })
+  } else {
+    const current = await currentBranch(worktreePath)
+    if (current !== branch) {
+      await execFileAsync('git', ['checkout', branch], { cwd: worktreePath })
+    }
+  }
+  await execFileAsync('git', ['reset', '--hard', branch], { cwd: worktreePath })
+}
+
+/** After git work on a detached publish worktree, move the named branch to HEAD. */
+export async function publishDetachedBranchRef(worktreePath: string, branch: string): Promise<void> {
+  const current = await currentBranch(worktreePath)
+  if (current === 'HEAD') {
+    await execFileAsync('git', ['branch', '-f', branch, 'HEAD'], { cwd: worktreePath })
+  }
+}
+
+export function reviewPublishWorktreePath(repoPath: string): string {
+  return path.join(repoPath, '.branch-review', 'worktrees', REVIEW_PUBLISH_DIR)
+}
+
+async function currentBranch(cwd: string): Promise<string> {
+  const { stdout } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd })
+  return stdout.trim()
+}
+
+/**
+ * Worktree to advance `reviewBranch` with cherry-picks without changing the user's checkout.
+ */
+export async function ensureReviewPublishWorktree(
+  repoPath: string,
+  reviewBranch: string,
+): Promise<string> {
+  const root = await getRepoRoot(repoPath)
+  const worktreePath = reviewPublishWorktreePath(root)
+
+  let exists = false
+  try {
+    await access(worktreePath)
+    exists = true
+  } catch {
+    exists = false
+  }
+
+  if (exists && (await worktreeRegistered(root, worktreePath))) {
+    await syncWorktreeToBranch(worktreePath, reviewBranch, root)
+    return worktreePath
+  }
+
+  const lockedInMain = await reviewBranchLockedInMain(root, reviewBranch)
+  const addArgs = lockedInMain
+    ? (['worktree', 'add', '--detach', worktreePath, reviewBranch] as const)
+    : (['worktree', 'add', worktreePath, reviewBranch] as const)
+  await execFileAsync('git', [...addArgs], { cwd: root })
+
+  return worktreePath
+}
+
+export async function resolveReviewBranchGitCwd(root: string, reviewBranch: string): Promise<string> {
+  const checkedOut = await currentBranch(root)
+  if (checkedOut === reviewBranch) {
+    return root
+  }
+  return ensureReviewPublishWorktree(root, reviewBranch)
+}
+
+/**
+ * Cherry-picks `commitSha` onto `reviewBranch`, using a hidden worktree when that branch is
+ * not checked out in the user's main clone.
+ */
+export async function cherryPickOntoReviewBranch(
+  repoPath: string,
+  reviewBranch: string,
+  commitSha: string,
+): Promise<string> {
+  const root = await getRepoRoot(repoPath)
+  const cwd = await resolveReviewBranchGitCwd(root, reviewBranch)
+  if (cwd !== root) {
+    await syncWorktreeToBranch(cwd, reviewBranch, root)
+  }
+
+  try {
+    await execFileAsync('git', ['cherry-pick', commitSha], { cwd })
+  } catch (error) {
+    await execFileAsync('git', ['cherry-pick', '--abort'], { cwd }).catch(() => {})
+    throw error
+  }
+
+  if (cwd !== root) {
+    await publishDetachedBranchRef(cwd, reviewBranch)
+  }
+
+  const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd })
+  return stdout.trim()
+}

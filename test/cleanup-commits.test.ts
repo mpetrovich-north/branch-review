@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  buildFixupRebaseTodo,
+  buildShaRemapAfterFold,
+  isReviewFixCommit,
+  pruneResolvedCommentsAfterHistoryRewrite,
+  remapCommentsFileAfterFold,
+  resolveReviewFixTargets,
+} from '../server/apply/cleanup-commits.js'
+import type { Comment, CommentsFile } from '../server/schema.js'
+import type { CommitSummary } from '../server/git.js'
+
+function commit(sha: string, subject: string, body = ''): CommitSummary {
+  return {
+    sha,
+    shortSha: sha.slice(0, 7),
+    subject,
+    body,
+    authorName: 'a',
+    authorEmail: 'a@example.com',
+    authoredAt: '2024-01-01T00:00:00Z',
+    isMerge: false,
+    stats: { added: 0, removed: 0 },
+  }
+}
+
+describe('cleanup commits', () => {
+  it('isReviewFixCommit matches subject and trailer', () => {
+    assert.equal(isReviewFixCommit(commit('a', 'fix(review): tweak tests')), true)
+    assert.equal(
+      isReviewFixCommit(commit('b', 'other', 'Applies review comment 01ABC')),
+      true,
+    )
+    assert.equal(isReviewFixCommit(commit('c', 'feat: add thing')), false)
+  })
+
+  it('resolveReviewFixTargets maps fix to comment commitSha', () => {
+    const commits = [
+      commit('111', 'feat one'),
+      commit('222', 'feat two'),
+      commit('333', 'fix(review): two', 'Applies review comment C1'),
+    ]
+    const fixes = [commits[2]!]
+    const comments: Comment[] = [
+      {
+        id: 'C1',
+        kind: 'line',
+        commitSha: '222',
+        path: 'a.ts',
+        line: 1,
+        lineType: 'added',
+        body: 'fix',
+        createdAt: '2024-01-01T00:00:00Z',
+      },
+    ]
+    const targets = resolveReviewFixTargets(commits, fixes, comments)
+    assert.equal(targets.get('333'), '222')
+  })
+
+  it('buildFixupRebaseTodo uses reword when a commit has a message edit', () => {
+    const commits = [commit('111', 'one'), commit('222', 'two')]
+    const { lines, rewordMessages } = buildFixupRebaseTodo(commits, new Set(), new Map(), {
+      '222': { subject: 'two (edited)' },
+    })
+    assert.deepEqual(lines, ['pick 111 one', 'reword 222 two'])
+    assert.equal(rewordMessages.length, 1)
+    assert.equal(JSON.parse(rewordMessages[0]!), 'two (edited)')
+  })
+
+  it('buildFixupRebaseTodo interleaves fixups after targets', () => {
+    const commits = [
+      commit('111', 'one'),
+      commit('222', 'two'),
+      commit('333', 'fix(review): two', 'Applies review comment C1'),
+    ]
+    const fixShas = new Set(['333'])
+    const targets = new Map([['333', '222']])
+    const { lines } = buildFixupRebaseTodo(commits, fixShas, targets)
+    assert.deepEqual(lines, [
+      'pick 111 one',
+      'pick 222 two',
+      'fixup 333 fix(review): two',
+    ])
+  })
+
+  it('buildShaRemapAfterFold preserves order without fix commits', () => {
+    const before = [commit('111', 'one'), commit('222', 'two'), commit('333', 'fix(review): x')]
+    const after = [commit('aaa', 'one'), commit('bbb', 'two')]
+    const fixShas = new Set(['333'])
+    const remap = buildShaRemapAfterFold(before, fixShas, after)
+    assert.deepEqual([...remap.entries()], [
+      ['111', 'aaa'],
+      ['222', 'bbb'],
+    ])
+  })
+
+  it('remapCommentsFileAfterFold drops folded fix shas from reviewedShas', () => {
+    const file: CommentsFile = {
+      version: 1,
+      branch: 'b',
+      baseBranch: 'main',
+      updatedAt: '2024-01-01T00:00:00Z',
+      comments: [],
+      reviewedShas: ['222', '333'],
+      messageEdits: {},
+    }
+    const remap = new Map([['222', 'bbb']])
+    remapCommentsFileAfterFold(file, remap, new Set(['333']))
+    assert.deepEqual(file.reviewedShas, ['bbb'])
+  })
+
+  it('remapCommentsFileAfterFold updates comments reviewed and message edits', () => {
+    const file: CommentsFile = {
+      version: 1,
+      branch: 'b',
+      baseBranch: 'main',
+      updatedAt: '2024-01-01T00:00:00Z',
+      comments: [
+        {
+          id: 'C1',
+          kind: 'commit',
+          commitSha: '222',
+          body: 'n',
+          createdAt: '2024-01-01T00:00:00Z',
+          applyCommitSha: '333',
+        },
+      ],
+      reviewedShas: ['222'],
+      messageEdits: { '222': { subject: 'edited' } },
+    }
+    const remap = new Map([['222', 'bbb']])
+    remapCommentsFileAfterFold(file, remap, new Set(['333']))
+    assert.equal(file.comments[0]!.commitSha, 'bbb')
+    assert.equal(file.comments[0]!.applyCommitSha, undefined)
+    assert.deepEqual(file.reviewedShas, ['bbb'])
+    assert.deepEqual(file.messageEdits, { bbb: { subject: 'edited' } })
+  })
+
+  it('pruneResolvedCommentsAfterHistoryRewrite removes resolved line and file comments on rewritten commits', () => {
+    const file: CommentsFile = {
+      version: 1,
+      branch: 'b',
+      baseBranch: 'main',
+      updatedAt: '2024-01-01T00:00:00Z',
+      comments: [
+        {
+          id: 'open',
+          kind: 'line',
+          commitSha: 'bbb',
+          path: 'a.ts',
+          line: 1,
+          lineType: 'added',
+          body: 'still open',
+          createdAt: '2024-01-01T00:00:00Z',
+        },
+        {
+          id: 'resolved-line',
+          kind: 'line',
+          commitSha: 'bbb',
+          path: 'a.ts',
+          line: 2,
+          lineType: 'added',
+          body: 'done',
+          createdAt: '2024-01-01T00:00:00Z',
+          resolved: true,
+        },
+        {
+          id: 'resolved-file',
+          kind: 'file',
+          commitSha: 'bbb',
+          path: 'b.ts',
+          body: 'done',
+          createdAt: '2024-01-01T00:00:00Z',
+          resolved: true,
+        },
+        {
+          id: 'resolved-commit',
+          kind: 'commit',
+          commitSha: 'bbb',
+          body: 'keep commit notes',
+          createdAt: '2024-01-01T00:00:00Z',
+          resolved: true,
+        },
+      ],
+      reviewedShas: [],
+      messageEdits: {},
+    }
+    pruneResolvedCommentsAfterHistoryRewrite(file, new Set(['bbb']))
+    assert.deepEqual(
+      file.comments.map((comment) => comment.id),
+      ['open', 'resolved-commit'],
+    )
+  })
+})
