@@ -317,6 +317,88 @@ export function CheckIcon(props: IconProps) {
   )
 }
 
+/** Sparkle: hand this comment to an agent. */
+export function AgentIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path
+        d="M7.25 2.5 8.4 6.1 12 7.25 8.4 8.4 7.25 12 6.1 8.4 2.5 7.25 6.1 6.1Z"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M11.9 10.1 12.4 11.6 13.9 12.1 12.4 12.6 11.9 14.1 11.4 12.6 9.9 12.1 11.4 11.6Z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  )
+}
+
+export function ClockIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="8" cy="8" r="5.25" stroke="currentColor" strokeWidth="1.5" fill="none" />
+      <path
+        d="M8 5v3.2l2.1 1.2"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  )
+}
+
+export function PauseIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path
+        d="M5.5 4.5v7M10.5 4.5v7"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </Svg>
+  )
+}
+
+export function SpinnerIcon(props: IconProps) {
+  return (
+    <Svg {...props} className={`icon-spinner${props.className ? ` ${props.className}` : ''}`}>
+      <circle
+        cx="8"
+        cy="8"
+        r="5.25"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        fill="none"
+        strokeDasharray="20 12"
+      />
+    </Svg>
+  )
+}
+
+export function InfoIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.25" />
+      <circle cx="8" cy="5.35" r="0.7" fill="currentColor" />
+      <path
+        d="M8 7.25v4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+    </Svg>
+  )
+}
+
 /** Undo: from bottom-left → right → up → arrowhead pointing left. */
 export function UndoIcon(props: IconProps) {
   return (

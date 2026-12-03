@@ -1,5 +1,12 @@
 export type LineType = 'added' | 'removed' | 'unchanged'
 
+export type CommentReply = {
+  id: string
+  role: 'reviewer' | 'agent'
+  body: string
+  createdAt: string
+}
+
 export type LineComment = {
   id: string
   kind: 'line'
@@ -21,6 +28,16 @@ export type LineComment = {
   createdAt: string
   resolved?: boolean
   resolvedAt?: string
+  dispatched?: boolean
+  dispatchedAt?: string
+  autoApplyDueAt?: string
+  autoApplyPaused?: boolean
+  autoApplyPausedRemainingMs?: number
+  applyingAt?: string
+  agentReply?: string
+  applyError?: string
+  applyCommitSha?: string
+  replies?: CommentReply[]
 }
 
 export type FileComment = {
@@ -32,6 +49,16 @@ export type FileComment = {
   createdAt: string
   resolved?: boolean
   resolvedAt?: string
+  dispatched?: boolean
+  dispatchedAt?: string
+  autoApplyDueAt?: string
+  autoApplyPaused?: boolean
+  autoApplyPausedRemainingMs?: number
+  applyingAt?: string
+  agentReply?: string
+  applyError?: string
+  applyCommitSha?: string
+  replies?: CommentReply[]
 }
 
 export type CommitComment = {
@@ -42,6 +69,16 @@ export type CommitComment = {
   createdAt: string
   resolved?: boolean
   resolvedAt?: string
+  dispatched?: boolean
+  dispatchedAt?: string
+  autoApplyDueAt?: string
+  autoApplyPaused?: boolean
+  autoApplyPausedRemainingMs?: number
+  applyingAt?: string
+  agentReply?: string
+  applyError?: string
+  applyCommitSha?: string
+  replies?: CommentReply[]
 }
 
 export type Comment = LineComment | FileComment | CommitComment
@@ -61,9 +98,15 @@ export type CommentsFile = {
   reviewedShas: string[]
 }
 
+/** Who applies a comment you send: a CLI the server runs, or your own agent over MCP. */
+export type ApplyDriver = 'cursor' | 'claude' | 'mcp'
+
 export type ReviewConfig = {
   baseBranch: string
   reviewBranch: string
+  autoApply?: boolean
+  autoApplyDriver?: ApplyDriver
+  autoApplyDelaySeconds?: number
   reviewTipSha?: string
   baseTipSha?: string
 }
@@ -71,8 +114,27 @@ export type ReviewConfig = {
 export type StoredConfig = {
   baseBranch: string
   reviewBranch?: string
+  autoApply?: boolean
+  autoApplyDriver?: ApplyDriver
+  autoApplyDelaySeconds?: number
   reviewTipSha?: string
   baseTipSha?: string
+}
+
+export type DriverStatus = {
+  driver: 'cursor' | 'claude'
+  label: string
+  installed: boolean
+  command: string | null
+  version: string | null
+  signedIn: boolean | null
+  summary: string
+  hint: string | null
+}
+
+export type DriversReport = {
+  drivers: DriverStatus[]
+  suggested: ApplyDriver
 }
 
 export type CommitSummary = {

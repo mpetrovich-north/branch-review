@@ -5,6 +5,7 @@ import type {
   DiffFile,
   DiffStrategy,
   DiffStatCounts,
+  DriversReport,
   MetaResponse,
   RepoInfo,
   ReviewConfig,
@@ -180,6 +181,11 @@ export async function pickRepoRoot() {
   return listed
 }
 
+/** Agent CLIs the server can run, and the one it would pick. */
+export function fetchApplyDrivers(refresh = false) {
+  return request<DriversReport>(`/api/apply/drivers${refresh ? '?refresh=1' : ''}`)
+}
+
 export function fetchMeta() {
   return request<MetaResponse>('/api/meta')
 }
@@ -247,7 +253,7 @@ export function createComment(body: unknown) {
 
 export function updateComment(
   id: string,
-  patch: { body?: string; resolved?: boolean },
+  patch: { body?: string; resolved?: boolean; dispatched?: boolean; autoApplyPaused?: boolean },
 ) {
   return request<CommentsFile>(`/api/comments/${id}`, {
     method: 'PATCH',
@@ -255,8 +261,54 @@ export function updateComment(
   })
 }
 
+export function addCommentReply(id: string, body: string) {
+  return request<CommentsFile>(`/api/comments/${encodeURIComponent(id)}/replies`, {
+    method: 'POST',
+    body: JSON.stringify({ body }),
+  })
+}
+
+export function updateCommentReply(commentId: string, replyId: string, body: string) {
+  return request<CommentsFile>(
+    `/api/comments/${encodeURIComponent(commentId)}/replies/${encodeURIComponent(replyId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ body }),
+    },
+  )
+}
+
+export function deleteCommentReply(commentId: string, replyId: string) {
+  return request<CommentsFile>(
+    `/api/comments/${encodeURIComponent(commentId)}/replies/${encodeURIComponent(replyId)}`,
+    { method: 'DELETE' },
+  )
+}
+
 export function setCommentResolved(id: string, resolved: boolean) {
   return updateComment(id, { resolved })
+}
+
+export function setCommentDispatched(id: string, dispatched: boolean) {
+  return updateComment(id, { dispatched })
+}
+
+export function setCommentAutoApplyPaused(id: string, paused: boolean) {
+  return updateComment(id, { autoApplyPaused: paused })
+}
+
+export function updateComments(
+  ids: string[],
+  patch: { body?: string; resolved?: boolean; dispatched?: boolean; autoApplyPaused?: boolean },
+) {
+  return request<CommentsFile>('/api/comments', {
+    method: 'PATCH',
+    body: JSON.stringify({ ids, ...patch }),
+  })
+}
+
+export function setCommentsDispatched(ids: string[], dispatched: boolean) {
+  return updateComments(ids, { dispatched })
 }
 
 export function removeComment(id: string) {
@@ -278,4 +330,19 @@ export function setReviewed(sha: string, reviewed: boolean) {
     method: 'PUT',
     body: JSON.stringify({ reviewed }),
   })
+}
+
+export type ApplyReviewFixesResult = {
+  folded: number
+  messagesApplied: number
+  headSha: string
+}
+
+export function applyReviewFixes() {
+  return request<ApplyReviewFixesResult>('/api/apply-review-fixes', { method: 'POST' })
+}
+
+/** @deprecated Prefer applyReviewFixes */
+export function cleanupReviewCommits() {
+  return request<ApplyReviewFixesResult>('/api/cleanup-commits', { method: 'POST' })
 }

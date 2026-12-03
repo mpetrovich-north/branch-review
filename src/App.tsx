@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  fetchApplyDrivers,
   fetchComments,
   fetchCommits,
   fetchDiff,
@@ -9,9 +10,11 @@ import {
   getActiveRepoPath,
   pickRepoRoot,
   readStoredRepoPath,
+  applyReviewFixes,
   saveConfig,
   setActiveRepoPath,
 } from './api'
+import { isCommentResolved } from './comments'
 import { CommitReview } from './CommitReview'
 import { DiffStat } from './DiffStat'
 import {
@@ -19,22 +22,41 @@ import {
   CommentBubbleIcon,
   CommitIcon,
   CheckIcon,
+  InfoIcon,
   MergeIcon,
   MoonIcon,
   SunIcon,
 } from './icons'
 import { effectiveTheme, toggleStoredTheme, type ThemePreference } from './theme'
 import type {
+  ApplyDriver,
   Comment,
   CommitSummary,
   DiffFile,
   DiffStatCounts,
+  DriversReport,
+  DriverStatus,
   MessageEdit,
   MetaResponse,
   RepoInfo,
 } from './types'
+import { isInternalReviewBranch } from './internal-branches'
 import { parseViewUrl, replaceViewUrl } from './viewUrl'
 import './App.css'
+
+/** One line under the "Apply with" picker, or null when nothing needs fixing. */
+function applyDriverHint(driver: ApplyDriver, status: DriverStatus | undefined): string | null {
+  if (driver === 'mcp') {
+    return 'Sent comments wait for your own agent to pick them up over MCP. See the README to connect it.'
+  }
+  if (!status) {
+    return null
+  }
+  if (!status.installed || status.signedIn === false) {
+    return `${status.summary}. ${status.hint ?? ''}`.trim()
+  }
+  return null
+}
 
 const REVIEW_BRANCH_PLACEHOLDER = ''
 const CHANGE_DIRECTORY_VALUE = '__change_directory__'
@@ -59,10 +81,24 @@ function viewUrlMatchesRepo(
 
 function metaHasBranch(meta: MetaResponse, name: string): boolean {
   const trimmed = name.trim()
-  if (!trimmed) return false
+  if (!trimmed || isInternalReviewBranch(trimmed)) return false
   const { local, remote } = meta.branches
   if (local.includes(trimmed) || remote.includes(trimmed)) return true
   return remote.some((r) => r === `origin/${trimmed}` || r.endsWith(`/${trimmed}`))
+}
+
+function isReviewBranchChoice(name: string | null | undefined): boolean {
+  const trimmed = name?.trim()
+  return Boolean(trimmed && !isInternalReviewBranch(trimmed))
+}
+
+function isCompareBranchChoice(
+  name: string | null | undefined,
+  meta: MetaResponse,
+): boolean {
+  const trimmed = name?.trim()
+  if (!isReviewBranchChoice(trimmed)) return false
+  return metaHasBranch(meta, trimmed!)
 }
 
 function withBranch(branches: string[], extra: string | null | undefined): string[] {
@@ -179,6 +215,8 @@ export default function App() {
   const [diffLoading, setDiffLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savingConfig, setSavingConfig] = useState(false)
+  const [applyDrivers, setApplyDrivers] = useState<DriversReport | null>(null)
+  const [applyingReviewFixes, setApplyingReviewFixes] = useState(false)
   const [commitsCollapsed, setCommitsCollapsedState] = useState(readStoredCommitsCollapsed)
   const [theme, setTheme] = useState<ThemePreference>(() => effectiveTheme())
   const [activeFilePath, setActiveFilePath] = useState<string | null>(
@@ -195,6 +233,8 @@ export default function App() {
   const preferShaRef = useRef<string | null>(parseViewUrl().commitSha)
   /** When true, do not overwrite baseDraft from suggest-base (saved or user-picked). */
   const baseLockedRef = useRef(false)
+  /** Apply-commit shas seen on the last comment poll (auto-apply commit refresh). */
+  const applyShasSeenRef = useRef<Set<string> | null>(null)
 
   function setCommitsCollapsed(collapsed: boolean) {
     setCommitsCollapsedState(collapsed)
@@ -210,10 +250,7 @@ export default function App() {
     setReviewedShas(commentRes.reviewedShas ?? [])
     setSelectedSha((prev) => {
       const fromUrl = matchCommitSha(commitRes.commits, preferShaRef.current)
-      if (fromUrl) {
-        preferShaRef.current = null
-        return fromUrl
-      }
+      if (fromUrl) return fromUrl
       if (prev && commitRes.commits.some((c) => c.sha === prev)) return prev
       return commitRes.commits[0]?.sha ?? null
     })
@@ -233,7 +270,13 @@ export default function App() {
       }
       // /api/commits reads disk config, not the URL. Write first so a stale
       // renamed branch in config.json cannot break a valid URL reload.
-      const { config } = await saveConfig({ baseBranch, reviewBranch })
+      const { config } = await saveConfig({
+        baseBranch,
+        reviewBranch,
+        autoApply: current.config?.autoApply,
+        autoApplyDriver: current.config?.autoApplyDriver,
+        autoApplyDelaySeconds: current.config?.autoApplyDelaySeconds ?? 0,
+      })
       return { ...current, config }
     },
     [],
@@ -243,6 +286,10 @@ export default function App() {
     async (nextRepo: string) => {
       // Snapshot before state updates rewrite the address bar mid-load.
       const url = parseViewUrl()
+      const urlCommitSha = url.commitSha ?? preferShaRef.current
+      if (urlCommitSha) {
+        preferShaRef.current = urlCommitSha
+      }
       setActiveRepoPath(nextRepo)
       setRepoPath(nextRepo)
       hydrated.current = false
@@ -265,23 +312,25 @@ export default function App() {
       const urlForThisRepo = viewUrlMatchesRepo(url, nextRepo)
       const urlBranchesOk =
         urlForThisRepo &&
-        Boolean(url.reviewBranch && url.baseBranch) &&
-        metaHasBranch(m, url.reviewBranch!) &&
-        metaHasBranch(m, url.baseBranch!)
+        isCompareBranchChoice(url.reviewBranch, m) &&
+        isCompareBranchChoice(url.baseBranch, m)
 
       if (urlBranchesOk && url.reviewBranch && url.baseBranch) {
         setReviewDraft(url.reviewBranch)
         setBaseDraft(url.baseBranch)
         baseLockedRef.current = true
-        preferShaRef.current = url.commitSha
         setSeedFilePath(url.filePath)
         setActiveFilePath(url.filePath)
         const synced = await syncConfigBeforeLoad(m, url.reviewBranch, url.baseBranch)
         setMeta(synced)
         await loadReviewData()
-      } else if (configIsReady(m.config) && metaHasBranch(m, m.config.reviewBranch)) {
+      } else if (
+        configIsReady(m.config) &&
+        isReviewBranchChoice(m.config.reviewBranch) &&
+        metaHasBranch(m, m.config.reviewBranch)
+      ) {
         setReviewDraft(m.config.reviewBranch)
-        if (metaHasBranch(m, m.config.baseBranch)) {
+        if (isCompareBranchChoice(m.config.baseBranch, m)) {
           setBaseDraft(m.config.baseBranch)
           baseLockedRef.current = true
           await loadReviewData()
@@ -370,7 +419,13 @@ export default function App() {
     const handle = window.setTimeout(() => {
       setSavingConfig(true)
       setError(null)
-      saveConfig({ baseBranch, reviewBranch })
+      saveConfig({
+        baseBranch,
+        reviewBranch,
+        autoApply: meta?.config?.autoApply,
+        autoApplyDriver: meta?.config?.autoApplyDriver,
+        autoApplyDelaySeconds: meta?.config?.autoApplyDelaySeconds ?? 0,
+      })
         .then(async ({ config }) => {
           if (cancelled || configSaveGen.current !== gen) return
           setMeta((m) => (m ? { ...m, config } : m))
@@ -448,19 +503,23 @@ export default function App() {
   }, [repos, repoPath, commits, loadRepo])
 
   useEffect(() => {
-    if (!repoPath) return
+    if (!repoPath || !hydrated.current) return
     const repo = repos.find((r) => r.path === repoPath)
     if (!repo) return
     const review = reviewDraft.trim()
     const base = baseDraft.trim()
+    const commitForUrl = selectedSha ?? preferShaRef.current
     replaceViewUrl({
       repoName: repo.name,
       repoPath,
       reviewBranch: review || null,
       baseBranch: base || null,
-      commitSha: selectedSha,
+      commitSha: commitForUrl,
       filePath: activeFilePath,
     })
+    if (selectedSha && preferShaRef.current === selectedSha) {
+      preferShaRef.current = null
+    }
   }, [
     repoPath,
     repos,
@@ -514,6 +573,7 @@ export default function App() {
   const commentCountBySha = useMemo(() => {
     const counts = new Map<string, number>()
     for (const comment of comments) {
+      if (isCommentResolved(comment)) continue
       counts.set(comment.commitSha, (counts.get(comment.commitSha) ?? 0) + 1)
     }
     return counts
@@ -529,16 +589,94 @@ export default function App() {
     [commits, reviewedSet, showMerges, showReviewed],
   )
 
+  const deepLinkPinnedSha =
+    selectedSha &&
+    preferShaRef.current === selectedSha &&
+    commits.some((c) => c.sha === selectedSha) &&
+    !visibleCommits.some((c) => c.sha === selectedSha)
+      ? selectedSha
+      : null
+
   useLayoutEffect(() => {
     if (!selectedSha) return
     if (visibleCommits.some((c) => c.sha === selectedSha)) return
+    // Deep links (e.g. apply-commit URLs) may target commits hidden by filters.
+    if (deepLinkPinnedSha) return
     const oldIndex = commits.findIndex((c) => c.sha === selectedSha)
     const next =
       visibleCommits.find((c) => commits.findIndex((x) => x.sha === c.sha) >= oldIndex) ??
       visibleCommits[visibleCommits.length - 1] ??
       null
     setSelectedSha(next?.sha ?? null)
-  }, [visibleCommits, selectedSha, commits])
+  }, [visibleCommits, selectedSha, commits, deepLinkPinnedSha])
+
+  const ready = configIsReady(meta?.config ?? null)
+  const autoApplyEnabled = meta?.config?.autoApply === true
+  const chosenDriver: ApplyDriver =
+    meta?.config?.autoApplyDriver ?? applyDrivers?.suggested ?? 'mcp'
+  const chosenDriverStatus = applyDrivers?.drivers.find((status) => status.driver === chosenDriver)
+  const driverHint = applyDriverHint(chosenDriver, chosenDriverStatus)
+
+  useEffect(() => {
+    fetchApplyDrivers()
+      .then(setApplyDrivers)
+      .catch(() => {
+        /* the picker still works without detection */
+      })
+  }, [])
+
+  useEffect(() => {
+    applyShasSeenRef.current = null
+  }, [repoPath, reviewDraft, baseDraft])
+
+  useEffect(() => {
+    if (!ready || !autoApplyEnabled) {
+      return
+    }
+
+    const applyShas = comments
+      .map((comment) => comment.applyCommitSha)
+      .filter((sha): sha is string => Boolean(sha))
+    const current = new Set(applyShas)
+
+    if (applyShasSeenRef.current === null) {
+      applyShasSeenRef.current = current
+      return
+    }
+
+    const newlyApplied = applyShas.filter((sha) => !applyShasSeenRef.current!.has(sha))
+    applyShasSeenRef.current = current
+
+    if (newlyApplied.length === 0) {
+      return
+    }
+
+    const missingOnBranch = newlyApplied.some((sha) => !commits.some((commit) => commit.sha === sha))
+    if (!missingOnBranch) {
+      return
+    }
+
+    fetchCommits()
+      .then((commitRes) => {
+        setCommits(commitRes.commits)
+        setBranchStats(commitRes.stats)
+      })
+      .catch(() => {
+        /* keep last commit list */
+      })
+  }, [comments, commits, ready, autoApplyEnabled])
+
+  useEffect(() => {
+    if (!ready || !getActiveRepoPath()) {
+      return
+    }
+    const handle = window.setInterval(() => {
+      loadReviewData().catch(() => {
+        /* keep last snapshot */
+      })
+    }, 3000)
+    return () => window.clearInterval(handle)
+  }, [ready, repoPath, loadReviewData])
 
   async function onRepoChange(next: string) {
     if (next === CHANGE_DIRECTORY_VALUE) {
@@ -610,8 +748,84 @@ export default function App() {
   }
 
   const noRepos = repos.length === 0
-  const ready = configIsReady(meta?.config ?? null)
-  const selected = visibleCommits.find((c) => c.sha === selectedSha) ?? null
+
+  async function toggleAutoApply(checked: boolean) {
+    if (!ready) {
+      return
+    }
+    setSavingConfig(true)
+    setError(null)
+    try {
+      const { config } = await saveConfig({
+        baseBranch: baseDraft.trim(),
+        reviewBranch: reviewDraft.trim(),
+        autoApply: checked,
+        autoApplyDriver: meta?.config?.autoApplyDriver,
+        autoApplyDelaySeconds: meta?.config?.autoApplyDelaySeconds ?? 0,
+      })
+      setMeta((current) => (current ? { ...current, config } : current))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to update auto-apply')
+    } finally {
+      setSavingConfig(false)
+    }
+  }
+
+  async function changeApplyDriver(driver: ApplyDriver) {
+    if (!ready) {
+      return
+    }
+    setSavingConfig(true)
+    setError(null)
+    try {
+      const { config } = await saveConfig({
+        baseBranch: baseDraft.trim(),
+        reviewBranch: reviewDraft.trim(),
+        autoApply: meta?.config?.autoApply,
+        autoApplyDriver: driver,
+        autoApplyDelaySeconds: meta?.config?.autoApplyDelaySeconds ?? 0,
+      })
+      setMeta((current) => (current ? { ...current, config } : current))
+      // Re-check, so the hint reflects an install or login done since the page loaded.
+      fetchApplyDrivers(true)
+        .then(setApplyDrivers)
+        .catch(() => {
+          /* keep the last report */
+        })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to change the apply agent')
+    } finally {
+      setSavingConfig(false)
+    }
+  }
+
+  async function runApplyReviewFixes() {
+    if (!ready || applyingReviewFixes) {
+      return
+    }
+    const confirmed = window.confirm(
+      'This will move each "fix(review):" commit into the commit it applies to, apply any edited commit messages, and will rewrite the review branch. Are you sure you want to do this?',
+    )
+    if (!confirmed) {
+      return
+    }
+    setApplyingReviewFixes(true)
+    setError(null)
+    try {
+      await applyReviewFixes()
+      await loadReviewData()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to apply review fixes')
+    } finally {
+      setApplyingReviewFixes(false)
+    }
+  }
+
+  const selected =
+    visibleCommits.find((c) => c.sha === selectedSha) ??
+    (deepLinkPinnedSha
+      ? (commits.find((c) => c.sha === deepLinkPinnedSha) ?? null)
+      : null)
   const selectedIndex = selected ? commits.findIndex((c) => c.sha === selected.sha) : -1
   const visibleIndex = selected
     ? visibleCommits.findIndex((c) => c.sha === selected.sha)
@@ -680,6 +894,65 @@ export default function App() {
           <BranchOptionGroups local={baseOptions.local} remote={baseOptions.remote} />
         </select>
       </div>
+      <label className="commit-filter-toggle auto-apply-toggle">
+        <input
+          type="checkbox"
+          className="visually-hidden"
+          checked={autoApplyEnabled}
+          disabled={!ready}
+          onChange={(e) => void toggleAutoApply(e.target.checked)}
+        />
+        <CheckboxIcon checked={autoApplyEnabled} />
+        Auto Apply Changes
+        <span
+          className="auto-apply-info"
+          role="img"
+          aria-label="What Auto Apply Changes does"
+          title="Adds commits with the requested changes or comment replies for questions."
+          onClick={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+          }}
+          onMouseDown={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+          }}
+        >
+          <InfoIcon className="auto-apply-info-icon" />
+        </span>
+      </label>
+      <div className="field">
+        <label htmlFor="apply-driver">Apply with</label>
+        <select
+          id="apply-driver"
+          value={chosenDriver}
+          disabled={!ready || savingConfig}
+          onChange={(e) => void changeApplyDriver(e.target.value as ApplyDriver)}
+        >
+          {(['cursor', 'claude'] as const).map((driver) => {
+            const status = applyDrivers?.drivers.find((entry) => entry.driver === driver)
+            const label = status?.label ?? (driver === 'cursor' ? 'Cursor Agent' : 'Claude Code')
+            return (
+              <option key={driver} value={driver}>
+                {status && !status.installed ? `${label} (not installed)` : label}
+              </option>
+            )
+          })}
+          <option value="mcp">My own agent (MCP)</option>
+        </select>
+        {driverHint ? <p className="apply-driver-hint">{driverHint}</p> : null}
+      </div>
+      <button
+        type="button"
+        className="btn ghost apply-review-fixes-button"
+        title={
+          'Fold each "fix(review):" commit into its target commit, apply edited commit subjects and bodies, and rewrite the review branch.'
+        }
+        disabled={!ready || applyingReviewFixes}
+        onClick={() => void runApplyReviewFixes()}
+      >
+        {applyingReviewFixes ? 'Applying…' : 'Apply review fixes'}
+      </button>
       {savingConfig ? <span className="muted updating-label">Updating…</span> : null}
     </div>
   )
@@ -972,6 +1245,7 @@ export default function App() {
                 commit={selected}
                 files={files}
                 comments={comments}
+                autoApplyEnabled={autoApplyEnabled}
                 messageEdit={messageEdits[selected.sha]}
                 reviewed={reviewedSet.has(selected.sha)}
                 onReviewFileChange={(file) => {

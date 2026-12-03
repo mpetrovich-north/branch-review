@@ -696,17 +696,17 @@ pre,
   translate: 0 -1px;
 }
 
-.commit-filter-toggle:hover svg,
-.commit-filter-toggle:has(input:focus-visible) svg {
+.commit-filter-toggle:hover svg:not(.auto-apply-info-icon),
+.commit-filter-toggle:has(input:focus-visible) svg:not(.auto-apply-info-icon) {
   color: var(--text);
 }
 
-.commit-filter-toggle:has(input:checked) svg {
+.commit-filter-toggle:has(input:checked) svg:not(.auto-apply-info-icon) {
   color: var(--control);
 }
 
-.commit-filter-toggle:has(input:checked):hover svg,
-.commit-filter-toggle:has(input:checked):has(input:focus-visible) svg {
+.commit-filter-toggle:has(input:checked):hover svg:not(.auto-apply-info-icon),
+.commit-filter-toggle:has(input:checked):has(input:focus-visible) svg:not(.auto-apply-info-icon) {
   color: var(--control-hover);
 }
 
@@ -1306,6 +1306,16 @@ pre,
   background: color-mix(in srgb, var(--status-added) 12%, var(--surface));
 }
 
+.dispatch-bulk:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.dispatch-bulk-all {
+  align-self: flex-start;
+  margin-top: 0.45rem;
+}
+
 .reviewed-toggle:disabled {
   opacity: 0.6;
   cursor: default;
@@ -1525,13 +1535,6 @@ pre,
   padding: 0.55rem 0.55rem 0.45rem;
   border-radius: 6px;
   box-shadow: var(--file-list-shadow);
-  opacity: 1;
-  transition: opacity 0.35s ease;
-}
-
-.file-list.is-scroll-hidden {
-  opacity: 0;
-  pointer-events: none;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -2194,6 +2197,10 @@ pre,
   border-color: color-mix(in srgb, var(--muted) 35%, var(--border));
 }
 
+.comment-thread.is-dispatched {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--comment-border));
+}
+
 .comment-thread.is-editing {
   z-index: 100;
 }
@@ -2397,6 +2404,196 @@ pre,
 
 .comment-resolve-btn:hover:not(:disabled) {
   color: var(--status-added);
+}
+
+@keyframes branch-review-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.icon-spinner {
+  animation: branch-review-spin 0.9s linear infinite;
+}
+
+.comment-apply-pending .comment-apply-pause-hover {
+  display: none;
+}
+
+.comment-apply-pending:hover .comment-apply-clock {
+  display: none;
+}
+
+.comment-apply-pending:hover .comment-apply-pause-hover {
+  display: block;
+}
+
+.comment-apply-spinner,
+.comment-message-spinner {
+  cursor: default;
+  opacity: 0.85;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.comment-dispatch-btn.is-waiting .comment-apply-spinner,
+.comment-dispatch-btn.is-waiting svg {
+  animation: branch-review-spin 0.9s linear infinite;
+}
+
+.comment-reply-header.is-applying {
+  gap: 0.35rem;
+}
+
+.comment-reply-spinner {
+  align-self: center;
+}
+
+.comment-apply-error {
+  color: var(--color-danger, #c62828);
+  font-size: 0.9rem;
+  margin: 0.35rem 0 0;
+}
+
+.comment-replies {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.comment-reply {
+  border-left: 2px solid var(--border-subtle);
+  padding: 0.35rem 0 0.35rem 0.55rem;
+  margin: 0;
+}
+
+.comment-reply-agent {
+  border-left-color: var(--accent);
+}
+
+.comment-reply-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin-bottom: 0.2rem;
+}
+
+.comment-reply-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  margin-left: auto;
+}
+
+.comment-reply-edit,
+.comment-reply-delete {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.comment-reply:hover .comment-reply-edit,
+.comment-reply:hover .comment-reply-delete,
+.comment-reply-edit:focus-visible,
+.comment-reply-delete:focus-visible {
+  opacity: 1;
+}
+
+.comment-reply-edit textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 3rem;
+  font: inherit;
+}
+
+.comment-reply-edit .draft-actions {
+  margin-top: 0.35rem;
+}
+
+.comment-reply-role {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.comment-reply-when {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.comment-reply-body {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+}
+
+.comment-reply-compose {
+  margin-top: 0.55rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.comment-apply-commit {
+  margin: 0.5rem 0 0;
+  font: inherit;
+  opacity: 0.92;
+}
+
+.comment-apply-commit-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.comment-apply-commit-link:hover {
+  opacity: 1;
+}
+
+.auto-apply-toggle {
+  margin-top: 0.35rem;
+}
+
+.auto-apply-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 0.12rem;
+  color: color-mix(in srgb, var(--muted) 78%, transparent);
+  cursor: help;
+  line-height: 0;
+}
+
+.auto-apply-info:hover {
+  color: var(--muted);
+}
+
+.auto-apply-info-icon {
+  display: block;
+  width: 12px;
+  height: 12px;
+  color: inherit;
+}
+
+.apply-driver-hint {
+  margin: 0.2rem 0 0;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.apply-review-fixes-button {
+  width: 100%;
+  margin-top: 0.15rem;
+}
+
+.comment-dispatch-btn.is-dispatched {
+  color: var(--accent);
 }
 
 .comment-delete-btn:hover:not(:disabled) {

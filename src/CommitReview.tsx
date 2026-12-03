@@ -23,9 +23,35 @@ import type {
   MessageEdit,
 } from './types'
 import { DEFAULT_DIFF_STRATEGY, DIFF_STRATEGY_OPTIONS } from './types'
-import { createComment, fetchDiff, removeComment, setCommentResolved, setReviewed, updateComment, upsertMessageEdit } from './api'
+import {
+  createComment,
+  fetchDiff,
+  getActiveRepoPath,
+  removeComment,
+  setCommentAutoApplyPaused,
+  setCommentDispatched,
+  setCommentResolved,
+  setCommentsDispatched,
+  setReviewed,
+  addCommentReply,
+  deleteCommentReply,
+  updateCommentReply,
+  updateComment,
+  upsertMessageEdit,
+} from './api'
+import {
+  applyingMessageReplyId,
+  commentApplyUiState,
+  commentWaitingForAgent,
+  msUntilAutoDispatch,
+} from './commentApply'
+import { commentThreadReplies } from './commentThread'
+import { sendableOnCommit } from './comments'
+import { buildViewUrl, parseViewUrl } from './viewUrl'
 import { buildFileTree, collectDirPaths, type FileTreeNode } from './fileTree'
 import {
+  AgentIcon,
+  ClockIcon,
   CaretLeftIcon,
   CaretRightIcon,
   CheckIcon,
@@ -34,7 +60,9 @@ import {
   CommitIcon,
   EditIcon,
   FileIcon,
+  PauseIcon,
   FolderIcon,
+  SpinnerIcon,
   StatusIcon,
   TrashIcon,
   UndoIcon,
@@ -111,6 +139,7 @@ type Props = {
   commit: CommitSummary
   files: DiffFile[]
   comments: Comment[]
+  autoApplyEnabled: boolean
   messageEdit: MessageEdit | undefined
   reviewed: boolean
   onReviewFileChange: (file: CommentsFile) => void
@@ -152,8 +181,8 @@ function orderedOpenCommentIdsForFile(
   showWhitespace: boolean,
 ): string[] {
   const lines = showWhitespace ? file.lines : hideWhitespaceOnlyChanges(file.lines)
-  const openFileIds = fileComments.filter((c) => !isCommentResolved(c)).map((c) => c.id)
-  const openLine = lineComments.filter((c) => !isCommentResolved(c))
+  const openFileIds = fileComments.map((c) => c.id)
+  const openLine = lineComments
   const orderedLineIds: string[] = []
   const seen = new Set<string>()
   for (let i = 0; i < lines.length; i++) {
@@ -609,28 +638,12 @@ function formatCommitTime(iso: string): string {
   })
 }
 
-/** Calendar-day label for comment headers. */
-function formatCommentHeaderWhen(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return 'Comment from unknown date'
-  const startOfToday = new Date()
-  startOfToday.setHours(0, 0, 0, 0)
-  const startOfDay = new Date(date)
-  startOfDay.setHours(0, 0, 0, 0)
-  const days = Math.round((startOfToday.getTime() - startOfDay.getTime()) / 86_400_000)
-  if (days <= 0) return 'Commented today'
-  if (days === 1) return 'Commented yesterday'
-  if (days < 30) return `Commented ${days} days ago`
-  const absolute = date.toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  })
-  return `Comment from ${absolute}`
-}
-
 function isCommentResolved(comment: Comment): boolean {
   return comment.resolved === true
+}
+
+function isCommentDispatched(comment: Comment): boolean {
+  return comment.dispatched === true
 }
 
 function commentPreview(body: string): string {
@@ -638,27 +651,71 @@ function commentPreview(body: string): string {
   return firstLine.length > 120 ? `${firstLine.slice(0, 117)}…` : firstLine
 }
 
+function applyCommitViewHref(comment: Comment, applyCommitSha: string): string | null {
+  const view = parseViewUrl()
+  if (!view.repoName || !view.reviewBranch || !view.baseBranch) {
+    return null
+  }
+  const filePath =
+    comment.kind === 'line' || comment.kind === 'file' ? comment.path : null
+  return buildViewUrl({
+    repoName: view.repoName,
+    repoPath: getActiveRepoPath() ?? view.repoPath,
+    reviewBranch: view.reviewBranch,
+    baseBranch: view.baseBranch,
+    commitSha: applyCommitSha,
+    filePath,
+  })
+}
+
 function EditableComment({
   comment,
+  autoApplyEnabled,
   busy,
   onSave,
+  onReply,
+  onEditReply,
+  onDeleteReply,
   onResolve,
+  onDispatch,
+  onAutoApplyPause,
   onDelete,
   onHoverChange,
+  dispatchingCommentIds,
   className,
 }: {
   comment: Comment
+  autoApplyEnabled: boolean
   busy: boolean
+  dispatchingCommentIds: ReadonlySet<string>
   onSave: (id: string, body: string) => Promise<void>
+  onReply: (id: string, body: string) => Promise<void>
+  onEditReply: (commentId: string, replyId: string, body: string) => Promise<void>
+  onDeleteReply: (commentId: string, replyId: string) => Promise<void>
   onResolve: (id: string, resolved: boolean) => Promise<void>
+  onDispatch: (id: string, dispatched: boolean) => Promise<void>
+  onAutoApplyPause: (id: string, paused: boolean) => Promise<void>
   onDelete: (id: string) => Promise<void>
   onHoverChange?: (id: string | null) => void
   className?: string
 }) {
   const resolved = isCommentResolved(comment)
+  const dispatched = isCommentDispatched(comment)
+  const applyState = commentApplyUiState(comment, autoApplyEnabled)
+  const applyingActive = applyState === 'working' && Boolean(comment.applyingAt)
+  const applyingReplyId = applyingActive ? applyingMessageReplyId(comment) : null
+  const dispatchInFlight = dispatchingCommentIds.has(comment.id)
+  const waitingForAgent = commentWaitingForAgent(comment)
+  const showDispatchSpinner = dispatchInFlight || waitingForAgent
+  const pendingSeconds =
+    applyState === 'pending' ? Math.ceil(msUntilAutoDispatch(comment) / 1000) : 0
   const [editing, setEditing] = useState(false)
   const [expanded, setExpanded] = useState(!resolved)
   const [draft, setDraft] = useState(comment.body)
+  const [replyDraft, setReplyDraft] = useState('')
+  const [editingReplyId, setEditingReplyId] = useState<string | null>(null)
+  const [replyEditDraft, setReplyEditDraft] = useState('')
+  const threadReplies = commentThreadReplies(comment)
 
   useEffect(() => {
     if (!editing) setDraft(comment.body)
@@ -683,6 +740,34 @@ function EditableComment({
     setEditing(false)
   }
 
+  async function submitReply() {
+    const body = replyDraft.trim()
+    if (!body) return
+    await onReply(comment.id, body)
+    setReplyDraft('')
+    setExpanded(true)
+  }
+
+  function beginReplyEdit(replyId: string, body: string) {
+    if (busy) return
+    setEditingReplyId(replyId)
+    setReplyEditDraft(body)
+    setExpanded(true)
+  }
+
+  async function saveReplyEdit(replyId: string, originalBody: string) {
+    const body = replyEditDraft.trim()
+    if (!body || body === originalBody) {
+      setEditingReplyId(null)
+      setReplyEditDraft('')
+      return
+    }
+    await onEditReply(comment.id, replyId, body)
+    setEditingReplyId(null)
+    setReplyEditDraft('')
+    setExpanded(true)
+  }
+
   function beginEdit() {
     if (busy || resolved) return
     setDraft(comment.body)
@@ -695,6 +780,10 @@ function EditableComment({
     editing ? 'is-editing' : '',
     resolved ? 'is-resolved' : '',
     resolved && !expanded ? 'is-collapsed' : '',
+    dispatched && !resolved ? 'is-dispatched' : '',
+    applyState === 'pending' ? 'is-auto-pending' : '',
+    applyState === 'paused' ? 'is-auto-paused' : '',
+    applyState === 'working' ? 'is-auto-working' : '',
     className ?? '',
   ]
     .filter(Boolean)
@@ -712,9 +801,7 @@ function EditableComment({
           {resolved && !expanded ? (
             <span className="comment-header-label comment-resolved-heading">Resolved</span>
           ) : (
-            <span className="comment-header-label" title={formatCommitTime(comment.createdAt)}>
-              {formatCommentHeaderWhen(comment.createdAt)}
-            </span>
+            <span className="comment-header-label">You</span>
           )}
           <div className="comment-view-actions">
             {resolved ? (
@@ -729,6 +816,54 @@ function EditableComment({
                 onClick={beginEdit}
               >
                 <EditIcon />
+              </button>
+            )}
+            {resolved ? (
+              <span className="comment-icon-slot" aria-hidden="true" />
+            ) : applyingActive && applyingReplyId === null ? (
+              <span
+                className="comment-icon-btn comment-apply-spinner"
+                title="Agent is processing this message"
+                aria-label="Agent is processing this message"
+              >
+                <SpinnerIcon />
+              </span>
+            ) : applyingActive ? (
+              <span className="comment-icon-slot" aria-hidden="true" />
+            ) : applyState === 'pending' ? (
+              <button
+                type="button"
+                className="comment-icon-btn comment-apply-pending"
+                title={`Auto-apply in ${pendingSeconds}s. Click to pause.`}
+                aria-label={`Auto-apply in ${pendingSeconds} seconds. Click to pause.`}
+                disabled={busy || editing}
+                onClick={() => void onAutoApplyPause(comment.id, true)}
+              >
+                <ClockIcon className="comment-apply-clock" />
+                <PauseIcon className="comment-apply-pause-hover" />
+              </button>
+            ) : applyState === 'paused' ? (
+              <button
+                type="button"
+                className="comment-icon-btn comment-apply-paused"
+                title="Paused. Click to resume countdown."
+                aria-label="Paused. Click to resume countdown."
+                disabled={busy || editing}
+                onClick={() => void onAutoApplyPause(comment.id, false)}
+              >
+                <PauseIcon />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`comment-icon-btn comment-dispatch-btn${dispatched ? ' is-dispatched' : ''}${showDispatchSpinner ? ' is-waiting' : ''}`}
+                title={dispatched ? 'Waiting for the agent. Click to take it back.' : 'Send to agent'}
+                aria-label={dispatched ? 'Take back from agent' : 'Send to agent'}
+                aria-pressed={dispatched}
+                disabled={busy || editing}
+                onClick={() => void onDispatch(comment.id, !dispatched)}
+              >
+                {showDispatchSpinner ? <SpinnerIcon /> : <AgentIcon />}
               </button>
             )}
             <button
@@ -794,6 +929,160 @@ function EditableComment({
             {comment.body}
           </button>
         )}
+        {!resolved || expanded ? (
+          <>
+            {comment.applyError ? (
+              <p className="comment-apply-error" role="alert">
+                {comment.applyError}
+              </p>
+            ) : null}
+            {comment.applyCommitSha ? (() => {
+              const shortSha = comment.applyCommitSha.slice(0, 7)
+              const href = applyCommitViewHref(comment, comment.applyCommitSha)
+              return (
+                <p className="comment-apply-commit">
+                  Applied in commit{' '}
+                  {href ? (
+                    <a
+                      className="comment-apply-commit-link"
+                      href={href}
+                      title={comment.applyCommitSha}
+                      onClick={(e) => {
+                        if (!href) return
+                        e.preventDefault()
+                        window.history.pushState(null, '', href)
+                        window.dispatchEvent(new PopStateEvent('popstate'))
+                      }}
+                    >
+                      <code>{shortSha}</code>
+                    </a>
+                  ) : (
+                    <code>{shortSha}</code>
+                  )}
+                </p>
+              )
+            })() : null}
+            {threadReplies.length > 0 ? (
+              <ul className="comment-replies" aria-label="Replies">
+                {threadReplies.map((reply) => (
+                  <li
+                    key={reply.id}
+                    className={`comment-reply comment-reply-${reply.role}`}
+                  >
+                    <div
+                      className={`comment-reply-header${applyingReplyId === reply.id && applyingActive ? ' is-applying' : ''}`}
+                    >
+                      {applyingReplyId === reply.id && applyingActive ? (
+                        <span
+                          className="comment-message-spinner comment-reply-spinner"
+                          title="Agent is processing this message"
+                          aria-label="Agent is processing this message"
+                        >
+                          <SpinnerIcon />
+                        </span>
+                      ) : null}
+                      <span className="comment-reply-role">
+                        {reply.role === 'agent' ? 'Agent' : 'You'}
+                      </span>
+                      <div className="comment-reply-actions">
+                        {reply.role === 'reviewer' && reply.id !== 'legacy-agent' ? (
+                          <button
+                            type="button"
+                            className="comment-icon-btn comment-edit-btn comment-reply-edit"
+                            title="Edit reply"
+                            aria-label="Edit reply"
+                            disabled={busy || editingReplyId === reply.id}
+                            onClick={() => beginReplyEdit(reply.id, reply.body)}
+                          >
+                            <EditIcon />
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="comment-icon-btn comment-delete-btn comment-reply-delete"
+                          title="Delete reply"
+                          aria-label="Delete reply"
+                          disabled={busy || editingReplyId === reply.id}
+                          onClick={() => {
+                            if (!window.confirm('Delete this reply?')) return
+                            void onDeleteReply(comment.id, reply.id)
+                          }}
+                        >
+                          <TrashIcon />
+                        </button>
+                      </div>
+                    </div>
+                    {editingReplyId === reply.id ? (
+                      <div className="comment-reply-edit">
+                        <textarea
+                          value={replyEditDraft}
+                          onChange={(e) => setReplyEditDraft(e.target.value)}
+                          rows={2}
+                          autoFocus
+                          disabled={busy}
+                          onKeyDown={(e) => {
+                            if (!isSaveShortcut(e)) return
+                            e.preventDefault()
+                            if (!busy) void saveReplyEdit(reply.id, reply.body)
+                          }}
+                        />
+                        <div className="draft-actions">
+                          <button
+                            type="button"
+                            className="ghost"
+                            disabled={busy}
+                            onClick={() => {
+                              setEditingReplyId(null)
+                              setReplyEditDraft('')
+                            }}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="primary"
+                            disabled={busy || !replyEditDraft.trim() || replyEditDraft.trim() === reply.body}
+                            onClick={() => void saveReplyEdit(reply.id, reply.body)}
+                          >
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="comment-reply-body">{reply.body}</p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {!editing ? (
+              <div className="comment-reply-compose">
+                <textarea
+                  value={replyDraft}
+                  onChange={(e) => setReplyDraft(e.target.value)}
+                  placeholder="Reply…"
+                  rows={2}
+                  disabled={busy}
+                  onKeyDown={(e) => {
+                    if (!isSaveShortcut(e)) return
+                    e.preventDefault()
+                    if (!busy && replyDraft.trim()) void submitReply()
+                  }}
+                />
+                <div className="draft-actions">
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busy || !replyDraft.trim()}
+                    onClick={() => void submitReply()}
+                  >
+                    Reply
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </>
+        ) : null}
       </div>
       {editing ? (
         <div className="compose-panel comment-edit-overlay">
@@ -981,8 +1270,14 @@ function FileDiffSection({
   onSubmitFile,
   onClearDrafts,
   onEdit,
+  onReply,
+  onEditReply,
+  onDeleteReply,
   onResolve,
+  onDispatch,
+  onAutoApplyPause,
   onDelete,
+  autoApplyEnabled,
   showWhitespace,
   onToggleShowWhitespace,
   diffStrategy,
@@ -995,10 +1290,13 @@ function FileDiffSection({
   onPrevComment,
   onNextComment,
   onFirstComment,
+  dispatchingCommentIds,
 }: {
   file: DiffFile
   /** Commit the diff belongs to; used to load whole files for highlighting. */
   commitSha: string
+  autoApplyEnabled: boolean
+  dispatchingCommentIds: ReadonlySet<string>
   lineComments: LineComment[]
   fileComments: FileComment[]
   draftLine: {
@@ -1029,7 +1327,12 @@ function FileDiffSection({
   onSubmitFile: () => void
   onClearDrafts: () => void
   onEdit: (id: string, body: string) => Promise<void>
+  onReply: (id: string, body: string) => Promise<void>
+  onEditReply: (commentId: string, replyId: string, body: string) => Promise<void>
+  onDeleteReply: (commentId: string, replyId: string) => Promise<void>
   onResolve: (id: string, resolved: boolean) => Promise<void>
+  onDispatch: (id: string, dispatched: boolean) => Promise<void>
+  onAutoApplyPause: (id: string, paused: boolean) => Promise<void>
   onDelete: (id: string) => Promise<void>
   showWhitespace: boolean
   onToggleShowWhitespace: () => void
@@ -1370,10 +1673,17 @@ function FileDiffSection({
             <EditableComment
               key={c.id}
               comment={c}
+              autoApplyEnabled={autoApplyEnabled}
               busy={busy}
               onSave={onEdit}
+              onReply={onReply}
+              onEditReply={onEditReply}
+              onDeleteReply={onDeleteReply}
               onResolve={onResolve}
+              onDispatch={onDispatch}
+              onAutoApplyPause={onAutoApplyPause}
               onDelete={onDelete}
+              dispatchingCommentIds={dispatchingCommentIds}
               className="file-level"
             />
           ))}
@@ -1503,11 +1813,18 @@ function FileDiffSection({
                       <EditableComment
                         key={c.id}
                         comment={c}
+                        autoApplyEnabled={autoApplyEnabled}
                         busy={busy}
                         onSave={onEdit}
+                        onReply={onReply}
+                        onEditReply={onEditReply}
+                        onDeleteReply={onDeleteReply}
                         onResolve={onResolve}
+                        onDispatch={onDispatch}
+                        onAutoApplyPause={onAutoApplyPause}
                         onDelete={onDelete}
                         onHoverChange={setHoveredCommentId}
+                        dispatchingCommentIds={dispatchingCommentIds}
                         className="inline"
                       />
                     ))}
@@ -1607,6 +1924,7 @@ export function CommitReview({
   commit,
   files,
   comments,
+  autoApplyEnabled,
   messageEdit,
   reviewed,
   onReviewFileChange,
@@ -1633,6 +1951,7 @@ export function CommitReview({
   const [draftFilePath, setDraftFilePath] = useState<string | null>(null)
   const [body, setBody] = useState('')
   const [busy, setBusy] = useState(false)
+  const [dispatchingCommentIds, setDispatchingCommentIds] = useState<Set<string>>(() => new Set())
   const [error, setError] = useState<string | null>(null)
   const scrollingToRef = useRef<string | null>(null)
   const commitReviewRef = useRef<HTMLDivElement>(null)
@@ -1645,10 +1964,18 @@ export function CommitReview({
   const fileListWidthShaRef = useRef(commit.sha)
   const [fileListWidth, setFileListWidth] = useState(0)
   const [fileListCollapsed, setFileListCollapsed] = useState(true)
-  const [fileListScrollHidden, setFileListScrollHidden] = useState(false)
   const [showWhitespace, setShowWhitespace] = useState(readStoredShowWhitespace)
-  const fileListCollapsedRef = useRef(fileListCollapsed)
-  fileListCollapsedRef.current = fileListCollapsed
+  const [, setApplyClock] = useState(0)
+
+  useEffect(() => {
+    if (!autoApplyEnabled) {
+      return
+    }
+    const handle = window.setInterval(() => {
+      setApplyClock((tick) => tick + 1)
+    }, 500)
+    return () => window.clearInterval(handle)
+  }, [autoApplyEnabled])
 
   // Per-file diff strategy. Keys are `${sha}\0${path}` so a commit change needs no reset.
   const [diffStrategies, setDiffStrategies] = useState<Record<string, DiffStrategy>>({})
@@ -1705,22 +2032,8 @@ export function CommitReview({
   }
 
   function toggleFileListCollapsed() {
-    setFileListCollapsed((prev) => {
-      if (prev) setFileListScrollHidden(false)
-      return !prev
-    })
+    setFileListCollapsed((prev) => !prev)
   }
-
-  function onFileListChipClick() {
-    // Pane is faded: first click restores it (chip looks collapsed while faded).
-    if (!fileListCollapsed && fileListScrollHidden) {
-      setFileListScrollHidden(false)
-      return
-    }
-    toggleFileListCollapsed()
-  }
-
-  const chipCaretCollapsed = fileListCollapsed || fileListScrollHidden
 
   const fileTree = useMemo(() => buildFileTree(files), [files])
 
@@ -1944,7 +2257,6 @@ export function CommitReview({
     setExpandedDirs(new Set(collectDirPaths(fileTree)))
     setNameHover(null)
     setFileListCollapsed(true)
-    setFileListScrollHidden(false)
   }, [commit.sha, files, fileTree, initialFilePath])
 
   // Grow the floating file list to fit visible labels; never shrink on collapse.
@@ -1963,49 +2275,6 @@ export function CommitReview({
     fileListWidthFloorRef.current = next
     setFileListWidth((prev) => (prev === next ? prev : next))
   }, [commit.sha, expandedDirs, files, commentCounts, fileTree, fileListCollapsed])
-
-  useEffect(() => {
-    let lastY = window.scrollY
-    let traveled = 0
-    let settleTimer = 0
-
-    const atTop = () => window.scrollY <= 8
-
-    const onScroll = () => {
-      if (fileListCollapsedRef.current) return
-
-      const y = window.scrollY
-      traveled += Math.abs(y - lastY)
-      lastY = y
-
-      if (atTop() || fileListRef.current?.matches(':hover')) {
-        traveled = 0
-        setFileListScrollHidden(false)
-      } else if (traveled > 24) {
-        // Show while the user is actively scrolling.
-        setFileListScrollHidden(false)
-      }
-
-      window.clearTimeout(settleTimer)
-      settleTimer = window.setTimeout(() => {
-        traveled = 0
-        if (fileListCollapsedRef.current) return
-        // Hide when idle away from the top (unless the pane is hovered).
-        if (!atTop() && !fileListRef.current?.matches(':hover')) {
-          setFileListScrollHidden(true)
-        }
-      }, 450)
-    }
-
-    // Start hidden unless we are already at the top.
-    setFileListScrollHidden(!atTop())
-
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => {
-      window.removeEventListener('scroll', onScroll)
-      window.clearTimeout(settleTimer)
-    }
-  }, [])
 
   useEffect(() => {
     onFilePathChange?.(activePath || null)
@@ -2047,6 +2316,7 @@ export function CommitReview({
     }
   }, [files, commit.sha])
 
+  const sendableHere = sendableOnCommit(comments, commit.sha)
   const commitComments = comments.filter(
     (c) => c.kind === 'commit' && c.commitSha === commit.sha,
   )
@@ -2139,6 +2409,45 @@ export function CommitReview({
     }
   }
 
+  async function onReply(id: string, body: string) {
+    setBusy(true)
+    setError(null)
+    try {
+      const file = await addCommentReply(id, body)
+      onReviewFileChange(file)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to save reply')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onEditReply(commentId: string, replyId: string, body: string) {
+    setBusy(true)
+    setError(null)
+    try {
+      const file = await updateCommentReply(commentId, replyId, body)
+      onReviewFileChange(file)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to update reply')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onDeleteReply(commentId: string, replyId: string) {
+    setBusy(true)
+    setError(null)
+    try {
+      const file = await deleteCommentReply(commentId, replyId)
+      onReviewFileChange(file)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to delete reply')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function onResolve(id: string, resolved: boolean) {
     setBusy(true)
     setError(null)
@@ -2147,6 +2456,66 @@ export function CommitReview({
       onReviewFileChange(file)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to update comment')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onDispatch(id: string, dispatched: boolean) {
+    setDispatchingCommentIds((prev) => new Set(prev).add(id))
+    setBusy(true)
+    setError(null)
+    try {
+      const file = await setCommentDispatched(id, dispatched)
+      onReviewFileChange(file)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to update comment')
+    } finally {
+      setDispatchingCommentIds((prev) => {
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
+      setBusy(false)
+    }
+  }
+
+  async function onDispatchMany(ids: string[]) {
+    if (ids.length === 0) return
+    setDispatchingCommentIds((prev) => {
+      const next = new Set(prev)
+      for (const id of ids) {
+        next.add(id)
+      }
+      return next
+    })
+    setBusy(true)
+    setError(null)
+    try {
+      const file = await setCommentsDispatched(ids, true)
+      onReviewFileChange(file)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to send comments to the agent')
+    } finally {
+      setDispatchingCommentIds((prev) => {
+        const next = new Set(prev)
+        for (const id of ids) {
+          next.delete(id)
+        }
+        return next
+      })
+      setBusy(false)
+    }
+  }
+
+  async function onAutoApplyPause(id: string, paused: boolean) {
+    setBusy(true)
+    setError(null)
+    try {
+      const file = await setCommentAutoApplyPaused(id, paused)
+      onReviewFileChange(file)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to update auto-apply pause')
     } finally {
       setBusy(false)
     }
@@ -2266,6 +2635,19 @@ export function CommitReview({
                 <CheckboxIcon checked={reviewed} />
                 Reviewed
               </button>
+              {sendableHere.length > 0 && !autoApplyEnabled ? (
+                <button
+                  type="button"
+                  className="reviewed-toggle dispatch-bulk"
+                  title={`Send ${sendableHere.length} comment${sendableHere.length === 1 ? '' : 's'} on this commit to the agent`}
+                  aria-label={`Send ${sendableHere.length} comment${sendableHere.length === 1 ? '' : 's'} on this commit to the agent`}
+                  disabled={busy}
+                  onClick={() => void onDispatchMany(sendableHere.map((c) => c.id))}
+                >
+                  <AgentIcon />
+                  Send {sendableHere.length}
+                </button>
+              ) : null}
               <div className="commit-nav">
                 <button
                   type="button"
@@ -2300,10 +2682,10 @@ export function CommitReview({
               <button
                 type="button"
                 className="file-list-chip"
-                aria-expanded={!fileListCollapsed && !fileListScrollHidden}
-                aria-label={chipCaretCollapsed ? 'Expand file list' : 'Collapse file list'}
-                title={chipCaretCollapsed ? 'Expand file list' : 'Collapse file list'}
-                onClick={onFileListChipClick}
+                aria-expanded={!fileListCollapsed}
+                aria-label={fileListCollapsed ? 'Expand file list' : 'Collapse file list'}
+                title={fileListCollapsed ? 'Expand file list' : 'Collapse file list'}
+                onClick={toggleFileListCollapsed}
               >
                 <div className="file-list-heading">
                   <h3>
@@ -2311,7 +2693,7 @@ export function CommitReview({
                   </h3>
                   <span className="file-list-toggle" aria-hidden="true">
                     <svg
-                      className={`file-list-toggle-icon${chipCaretCollapsed ? ' is-collapsed' : ''}`}
+                      className={`file-list-toggle-icon${fileListCollapsed ? ' is-collapsed' : ''}`}
                       viewBox="0 0 16 16"
                       aria-hidden="true"
                     >
@@ -2329,7 +2711,7 @@ export function CommitReview({
               </button>
               {!fileListCollapsed ? (
                 <aside
-                  className={`file-list${fileListScrollHidden ? ' is-scroll-hidden' : ''}`}
+                  className="file-list"
                   ref={fileListRef}
                 >
                   <div className="file-list-heading">
@@ -2376,10 +2758,17 @@ export function CommitReview({
                 <EditableComment
                   key={c.id}
                   comment={c}
+                  autoApplyEnabled={autoApplyEnabled}
                   busy={busy}
                   onSave={onEdit}
+                  onReply={onReply}
+                  onEditReply={onEditReply}
+                  onDeleteReply={onDeleteReply}
                   onResolve={onResolve}
+                  onDispatch={onDispatch}
+                  onAutoApplyPause={onAutoApplyPause}
                   onDelete={onDelete}
+                  dispatchingCommentIds={dispatchingCommentIds}
                 />
               ))}
               {draftCommit ? (
@@ -2450,8 +2839,14 @@ export function CommitReview({
                 onSubmitFile={() => void submitFile()}
                 onClearDrafts={clearDrafts}
                 onEdit={onEdit}
+                onReply={onReply}
+                onEditReply={onEditReply}
+                onDeleteReply={onDeleteReply}
                 onResolve={onResolve}
+                onDispatch={onDispatch}
+                onAutoApplyPause={onAutoApplyPause}
                 onDelete={onDelete}
+                autoApplyEnabled={autoApplyEnabled}
                 showWhitespace={showWhitespace}
                 onToggleShowWhitespace={toggleShowWhitespace}
                 diffStrategy={diffStrategies[diffStrategyKey(file.path)] ?? DEFAULT_DIFF_STRATEGY}
@@ -2464,6 +2859,7 @@ export function CommitReview({
                 onPrevComment={nav.goPrev}
                 onNextComment={nav.goNext}
                 onFirstComment={nav.goFirst}
+                dispatchingCommentIds={dispatchingCommentIds}
               />
               )
             })
