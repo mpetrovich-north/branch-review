@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict'
+import { access, readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { describe, test } from 'node:test'
+import { tickRepo } from '../server/apply/orchestrator.js'
+import {
+  addComment,
+  readComments,
+  updateComment,
+  writeConfig,
+} from '../server/review-store.js'
+import type { ReviewConfig } from '../server/schema.js'
+import { createFakeBin, createFixtureRepo, git, type Fixture } from './helpers.js'
+
+type EnvPatch = Record<string, string>
+
+/** Runs `body` with extra environment variables, then restores the old values. */
+async function withEnv(patch: EnvPatch, body: () => Promise<void>): Promise<void> {
+  const saved: Record<string, string | undefined> = {}
+  for (const [key, value] of Object.entries(patch)) {
+    saved[key] = process.env[key]
+    process.env[key] = value
+  }
+  try {
+    await body()
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+}
+
+const GIT_IDENTITY: EnvPatch = {
+  GIT_AUTHOR_NAME: 'Fixture',
+  GIT_AUTHOR_EMAIL: 'fixture@example.com',
+  GIT_COMMITTER_NAME: 'Fixture',
+  GIT_COMMITTER_EMAIL: 'fixture@example.com',
+}
+
+async function seedSentComment(
+  fixture: Fixture,
+  config: Partial<ReviewConfig>,
+  body: string,
+): Promise<string> {
+  await writeConfig(fixture.repoPath, {
+    baseBranch: 'main',
+    reviewBranch: 'feat/sum',
+    ...config,
+  })
+  const file = await addComment(fixture.repoPath, 'feat/sum', 'main', {
+    kind: 'line',
+    commitSha: fixture.reviewSha,
+    path: 'calc.js',
+    line: 4,
+    lineType: 'added',
+    body,
+  })
+  const created = file.comments.at(-1)
+  assert.ok(created)
+  await updateComment(fixture.repoPath, 'feat/sum', 'main', created.id, { dispatched: true })
+  return created.id
+}
+
+async function readOne(fixture: Fixture, id: string) {
+  const file = await readComments(fixture.repoPath, 'feat/sum', 'main')
+  const comment = file.comments.find((entry) => entry.id === id)
+  assert.ok(comment)
+  return comment
+}
+
+describe('tickRepo', () => {
+  test('when the cursor cli edits a file then the change lands on the review branch and the comment resolves', async () => {
+    const fixture = await createFixtureRepo()
+    const bin = await createFakeBin({
+      'cursor-agent': 'echo "// applied by the agent" >> calc.js\necho done',
+    })
+    try {
+      const id = await seedSentComment(fixture, { autoApplyDriver: 'cursor' }, 'Rename sum to total')
+      await withEnv({ ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}` }, () =>
+        tickRepo(fixture.repoPath),
+      )
+
+      const comment = await readOne(fixture, id)
+      const tipSubject = (await git(fixture.repoPath, ['log', '-1', '--format=%s', 'feat/sum'])).trim()
+      const tipSource = await git(fixture.repoPath, ['show', 'feat/sum:calc.js'])
+      assert.equal(comment.resolved, true)
+      assert.ok(comment.applyCommitSha)
+      assert.equal(comment.applyError, undefined)
+      assert.match(tipSubject, /^fix\(review\): Rename sum to total/)
+      assert.match(tipSource, /applied by the agent/)
+    } finally {
+      await bin.cleanup()
+      await fixture.cleanup()
+    }
+  })
+
+  test('when the comment is a question then the cli runs in read-only ask mode and its answer is added as a reply', async () => {
+    const fixture = await createFixtureRepo()
+    const bin = await createFakeBin({
+      'cursor-agent': 'printf "%s\\n" "$@" > "$RECORD"\necho "Because it adds the values."',
+    })
+    const record = path.join(fixture.repoPath, '..', `record-${path.basename(fixture.repoPath)}.txt`)
+    try {
+      const id = await seedSentComment(
+        fixture,
+        { autoApplyDriver: 'cursor' },
+        'Why is there a loop here?',
+      )
+      await withEnv(
+        { ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}`, RECORD: record },
+        () => tickRepo(fixture.repoPath),
+      )
+
+      const comment = await readOne(fixture, id)
+      const recorded = await readFile(record, 'utf8')
+      const argLines = recorded.trim().split('\n')
+      const agentReplies = (comment.replies ?? []).filter((reply) => reply.role === 'agent')
+      assert.equal(comment.resolved, true)
+      assert.equal(agentReplies.at(-1)?.body, 'Because it adds the values.')
+      assert.ok(argLines.includes('--mode'))
+      assert.ok(argLines.includes('ask'))
+      assert.ok(!argLines.includes('--force'))
+    } finally {
+      await bin.cleanup()
+      await fixture.cleanup()
+    }
+  })
+
+  test('when the cli is not signed in then the comment is returned to the reviewer with the reason', async () => {
+    const fixture = await createFixtureRepo()
+    const bin = await createFakeBin({ 'cursor-agent': 'echo "Not logged in" >&2\nexit 1' })
+    try {
+      const id = await seedSentComment(fixture, { autoApplyDriver: 'cursor' }, 'Rename sum to total')
+      await withEnv({ ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}` }, () =>
+        tickRepo(fixture.repoPath),
+      )
+
+      const comment = await readOne(fixture, id)
+      assert.equal(comment.resolved, undefined)
+      assert.equal(comment.dispatched, undefined)
+      assert.match(comment.applyError ?? '', /Not logged in/)
+      assert.match(comment.applyError ?? '', /agent login/)
+    } finally {
+      await bin.cleanup()
+      await fixture.cleanup()
+    }
+  })
+
+  test('when the apply agent is mcp then the sent comment is left for the reviewer agent and no worktree is made', async () => {
+    const fixture = await createFixtureRepo()
+    const bin = await createFakeBin({ 'cursor-agent': 'echo "should never run" >> calc.js' })
+    try {
+      const id = await seedSentComment(fixture, { autoApplyDriver: 'mcp' }, 'Rename sum to total')
+      await withEnv({ ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}` }, () =>
+        tickRepo(fixture.repoPath),
+      )
+
+      const comment = await readOne(fixture, id)
+      const worktrees = path.join(fixture.repoPath, '.branch-review', 'worktrees')
+      assert.equal(comment.dispatched, true)
+      assert.equal(comment.resolved, undefined)
+      assert.equal(comment.applyingAt, undefined)
+      await assert.rejects(() => access(worktrees))
+    } finally {
+      await bin.cleanup()
+      await fixture.cleanup()
+    }
+  })
+})
