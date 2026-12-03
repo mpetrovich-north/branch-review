@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
+import { isInternalReviewBranch } from './internal-branches.js'
+import { sortBranchNames } from './branch-sort.js'
 import { withHunkScopes } from './hunkScope.js'
 import { structuralDiffLines } from './structuralDiff.js'
 
@@ -39,6 +41,16 @@ export async function assertGitRepo(repoPath: string): Promise<void> {
 /** Absolute path of the git work tree that contains `repoPath`. */
 export async function resolveGitToplevel(repoPath: string): Promise<string> {
   return (await git(repoPath, ['rev-parse', '--show-toplevel'])).trim()
+}
+
+/** Work tree root for any path inside a repo. `.branch-review/` lives here. */
+export async function getRepoRoot(repoPath: string): Promise<string> {
+  await assertGitRepo(repoPath)
+  const root = await resolveGitToplevel(repoPath)
+  if (!root) {
+    throw new GitError('Could not resolve repository root')
+  }
+  return root
 }
 
 /** Branch checked out on disk, or null when HEAD is detached. */
@@ -103,7 +115,7 @@ export async function findLocalBranchByTip(
     if (space < 0) continue
     const sha = trimmed.slice(0, space).toLowerCase()
     const name = trimmed.slice(space + 1)
-    if (!name || name.startsWith('branch-review/')) continue
+    if (!name || isInternalReviewBranch(name)) continue
     if (sha === want || sha.startsWith(want) || want.startsWith(sha)) {
       matches.push(name)
     }
@@ -111,7 +123,7 @@ export async function findLocalBranchByTip(
   if (matches.length === 0) return null
   if (matches.length === 1) return matches[0]!
 
-  const ranked = [...matches].sort((a, b) => a.localeCompare(b))
+  const ranked = sortBranchNames(matches)
   if (!preferredName) return ranked[0]!
 
   let best = ranked[0]!
@@ -531,9 +543,12 @@ export async function listBranches(repoPath: string): Promise<BranchLists> {
     remote.add(name)
   }
 
+  const filterInternal = (names: Iterable<string>) =>
+    sortBranchNames([...names].filter((name) => !isInternalReviewBranch(name)))
+
   return {
-    local: [...local].sort((a, b) => a.localeCompare(b)),
-    remote: [...remote].sort((a, b) => a.localeCompare(b)),
+    local: filterInternal(local),
+    remote: filterInternal(remote),
   }
 }
 
@@ -611,6 +626,7 @@ export async function inferStackBaseBranch(
 
   for (const name of locals) {
     if (name === reviewBranch) continue
+    if (isInternalReviewBranch(name)) continue
     try {
       const tip = (await git(repoPath, ['rev-parse', `${name}^{commit}`])).trim()
       await git(repoPath, ['merge-base', '--is-ancestor', tip, reviewSha])
