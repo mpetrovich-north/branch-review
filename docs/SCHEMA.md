@@ -5,11 +5,15 @@
 ```json
 {
   "baseBranch": "main",
-  "reviewBranch": "feat/my-branch"
+  "reviewBranch": "feat/my-branch",
+  "reviewTipSha": "abc1234def5678...",
+  "baseTipSha": "fedcba9876543210..."
 }
 ```
 
 `reviewBranch` is the branch whose commits you inspect. The app reads that ref; it does not check out or change the branch on disk.
+
+`reviewTipSha` / `baseTipSha` are written on save and refreshed on read. If a branch is renamed (`git branch -m`) and the old name is gone, the next read remaps the name from the tip SHA. If the tip is also gone, the missing branch field is cleared so `/api/commits` does not fail on a stale name.
 
 ## `comments/<branch-slug>.json`
 

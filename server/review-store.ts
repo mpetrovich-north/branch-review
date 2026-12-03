@@ -2,6 +2,12 @@ import { mkdir, readFile, writeFile, access } from 'node:fs/promises'
 import path from 'node:path'
 import { ulid } from 'ulid'
 import {
+  branchExists,
+  detectDefaultBranch,
+  findLocalBranchByTip,
+  resolveCommitish,
+} from './git.js'
+import {
   commentsFileSchema,
   configSchema,
   createCommentSchema,
@@ -18,6 +24,9 @@ import {
 export type StoredConfig = {
   baseBranch: string
   reviewBranch?: string
+  reviewTipSha?: string
+  baseTipSha?: string
+  [key: string]: unknown
 }
 
 const REVIEW_DIR = '.branch-review'
@@ -52,10 +61,104 @@ async function ensureReviewDir(repoPath: string): Promise<void> {
   }
 }
 
+/**
+ * Drops or renames config branches that no longer resolve.
+ * Persists the healed config so the next request does not repeat the work.
+ */
+async function sanitizeConfig(
+  repoPath: string,
+  config: StoredConfig,
+): Promise<StoredConfig | null> {
+  let reviewBranch =
+    typeof config.reviewBranch === 'string' ? config.reviewBranch : undefined
+  let baseBranch = config.baseBranch
+  let reviewTipSha =
+    typeof config.reviewTipSha === 'string' ? config.reviewTipSha : undefined
+  let baseTipSha = typeof config.baseTipSha === 'string' ? config.baseTipSha : undefined
+  let changed = false
+
+  if (reviewBranch && !(await branchExists(repoPath, reviewBranch))) {
+    const healed = reviewTipSha
+      ? await findLocalBranchByTip(repoPath, reviewTipSha, reviewBranch)
+      : null
+    if (healed) {
+      reviewBranch = healed
+      changed = true
+    } else {
+      reviewBranch = undefined
+      reviewTipSha = undefined
+      changed = true
+    }
+  }
+
+  if (!(await branchExists(repoPath, baseBranch))) {
+    const healed = baseTipSha
+      ? await findLocalBranchByTip(repoPath, baseTipSha, baseBranch)
+      : null
+    if (healed) {
+      baseBranch = healed
+      changed = true
+    } else {
+      const fallback = await detectDefaultBranch(repoPath)
+      if (!(await branchExists(repoPath, fallback))) {
+        return null
+      }
+      baseBranch = fallback
+      baseTipSha = undefined
+      changed = true
+    }
+  }
+
+  if (reviewBranch && reviewBranch === baseBranch) {
+    reviewBranch = undefined
+    reviewTipSha = undefined
+    changed = true
+  }
+
+  if (reviewBranch) {
+    try {
+      const tip = await resolveCommitish(repoPath, reviewBranch)
+      if (tip !== reviewTipSha) {
+        reviewTipSha = tip
+        changed = true
+      }
+    } catch {
+      /* leave the prior tip */
+    }
+  }
+  try {
+    const tip = await resolveCommitish(repoPath, baseBranch)
+    if (tip !== baseTipSha) {
+      baseTipSha = tip
+      changed = true
+    }
+  } catch {
+    /* leave the prior tip */
+  }
+
+  const next: StoredConfig = {
+    ...config,
+    baseBranch,
+    ...(reviewTipSha ? { reviewTipSha } : {}),
+    ...(baseTipSha ? { baseTipSha } : {}),
+  }
+  if (reviewBranch) next.reviewBranch = reviewBranch
+  else delete next.reviewBranch
+  if (!reviewTipSha) delete next.reviewTipSha
+  if (!baseTipSha) delete next.baseTipSha
+
+  if (changed) {
+    await ensureReviewDir(repoPath)
+    await writeFile(configPath(repoPath), `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+  }
+  return next
+}
+
 export async function readConfig(repoPath: string): Promise<StoredConfig | null> {
   try {
     const raw = await readFile(configPath(repoPath), 'utf8')
-    return storedConfigSchema.parse(JSON.parse(raw))
+    const parsed = storedConfigSchema.parse(JSON.parse(raw)) as StoredConfig
+    return await sanitizeConfig(repoPath, parsed)
   } catch {
     return null
   }
@@ -68,7 +171,24 @@ export function isConfigReady(config: StoredConfig | null): config is ReviewConf
 export async function writeConfig(repoPath: string, config: ReviewConfig): Promise<ReviewConfig> {
   await ensureReviewDir(repoPath)
   const parsed = configSchema.parse(config)
-  await writeFile(configPath(repoPath), `${JSON.stringify(parsed, null, 2)}\n`, 'utf8')
+  let reviewTipSha: string | undefined
+  let baseTipSha: string | undefined
+  try {
+    reviewTipSha = await resolveCommitish(repoPath, parsed.reviewBranch)
+  } catch {
+    /* tip stamped on the next successful read/write */
+  }
+  try {
+    baseTipSha = await resolveCommitish(repoPath, parsed.baseBranch)
+  } catch {
+    /* tip stamped on the next successful read/write */
+  }
+  const stored = {
+    ...parsed,
+    ...(reviewTipSha ? { reviewTipSha } : {}),
+    ...(baseTipSha ? { baseTipSha } : {}),
+  }
+  await writeFile(configPath(repoPath), `${JSON.stringify(stored, null, 2)}\n`, 'utf8')
   return parsed
 }
 

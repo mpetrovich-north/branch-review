@@ -64,11 +64,15 @@ export type CommentsFile = {
 export type ReviewConfig = {
   baseBranch: string
   reviewBranch: string
+  reviewTipSha?: string
+  baseTipSha?: string
 }
 
 export type StoredConfig = {
   baseBranch: string
   reviewBranch?: string
+  reviewTipSha?: string
+  baseTipSha?: string
 }
 
 export type CommitSummary = {

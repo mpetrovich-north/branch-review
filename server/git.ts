@@ -62,12 +62,70 @@ export async function branchExists(repoPath: string, branch: string): Promise<bo
   }
 }
 
-async function resolveCommitish(repoPath: string, name: string): Promise<string> {
+export async function resolveCommitish(repoPath: string, name: string): Promise<string> {
   try {
     return (await git(repoPath, ['rev-parse', '--verify', `${name}^{commit}`])).trim()
   } catch {
-    return (await git(repoPath, ['rev-parse', '--verify', `origin/${name}^{commit}`])).trim()
+    try {
+      return (await git(repoPath, ['rev-parse', '--verify', `origin/${name}^{commit}`])).trim()
+    } catch (error) {
+      const detail = error instanceof GitError ? error.stderr?.trim() : undefined
+      throw new GitError(
+        `Could not resolve branch '${name}' (local or origin/${name})`,
+        detail,
+      )
+    }
   }
+}
+
+/**
+ * Finds a local branch whose tip matches `tipSha`.
+ * When several match, prefers the name closest to `preferredName`.
+ */
+export async function findLocalBranchByTip(
+  repoPath: string,
+  tipSha: string,
+  preferredName?: string,
+): Promise<string | null> {
+  const want = tipSha.trim().toLowerCase()
+  if (!want) return null
+
+  const out = await git(repoPath, [
+    'for-each-ref',
+    '--format=%(objectname) %(refname:short)',
+    'refs/heads',
+  ])
+  const matches: string[] = []
+  for (const line of out.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const space = trimmed.indexOf(' ')
+    if (space < 0) continue
+    const sha = trimmed.slice(0, space).toLowerCase()
+    const name = trimmed.slice(space + 1)
+    if (!name || name.startsWith('branch-review/')) continue
+    if (sha === want || sha.startsWith(want) || want.startsWith(sha)) {
+      matches.push(name)
+    }
+  }
+  if (matches.length === 0) return null
+  if (matches.length === 1) return matches[0]!
+
+  const ranked = [...matches].sort((a, b) => a.localeCompare(b))
+  if (!preferredName) return ranked[0]!
+
+  let best = ranked[0]!
+  let bestScore = -1
+  for (const name of ranked) {
+    let score = 0
+    const limit = Math.min(name.length, preferredName.length)
+    while (score < limit && name[score] === preferredName[score]) score += 1
+    if (score > bestScore) {
+      best = name
+      bestScore = score
+    }
+  }
+  return best
 }
 
 export type DiffStatCounts = {

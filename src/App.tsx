@@ -219,6 +219,26 @@ export default function App() {
     })
   }, [])
 
+  const syncConfigBeforeLoad = useCallback(
+    async (
+      current: MetaResponse,
+      reviewBranch: string,
+      baseBranch: string,
+    ): Promise<MetaResponse> => {
+      if (
+        current.config?.reviewBranch === reviewBranch &&
+        current.config?.baseBranch === baseBranch
+      ) {
+        return current
+      }
+      // /api/commits reads disk config, not the URL. Write first so a stale
+      // renamed branch in config.json cannot break a valid URL reload.
+      const { config } = await saveConfig({ baseBranch, reviewBranch })
+      return { ...current, config }
+    },
+    [],
+  )
+
   const loadRepo = useCallback(
     async (nextRepo: string) => {
       // Snapshot before state updates rewrite the address bar mid-load.
@@ -256,12 +276,9 @@ export default function App() {
         preferShaRef.current = url.commitSha
         setSeedFilePath(url.filePath)
         setActiveFilePath(url.filePath)
-        if (
-          m.config?.reviewBranch === url.reviewBranch &&
-          m.config?.baseBranch === url.baseBranch
-        ) {
-          await loadReviewData()
-        }
+        const synced = await syncConfigBeforeLoad(m, url.reviewBranch, url.baseBranch)
+        setMeta(synced)
+        await loadReviewData()
       } else if (configIsReady(m.config) && metaHasBranch(m, m.config.reviewBranch)) {
         setReviewDraft(m.config.reviewBranch)
         if (metaHasBranch(m, m.config.baseBranch)) {
@@ -280,7 +297,7 @@ export default function App() {
       }
       hydrated.current = true
     },
-    [loadReviewData],
+    [loadReviewData, syncConfigBeforeLoad],
   )
 
   useEffect(() => {

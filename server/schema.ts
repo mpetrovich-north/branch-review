@@ -77,16 +77,27 @@ export const setReviewedSchema = z.object({
   reviewed: z.boolean(),
 })
 
+const tipShaFields = {
+  /** Tip SHA last seen for reviewBranch. Used to heal renames. */
+  reviewTipSha: z.string().min(1).optional(),
+  /** Tip SHA last seen for baseBranch. Used to heal renames. */
+  baseTipSha: z.string().min(1).optional(),
+}
+
 export const configSchema = z.object({
   baseBranch: z.string().min(1),
   reviewBranch: z.string().min(1),
+  ...tipShaFields,
 })
 
-/** Accepts older configs that only stored baseBranch. */
-export const storedConfigSchema = z.object({
-  baseBranch: z.string().min(1),
-  reviewBranch: z.string().min(1).optional(),
-})
+/** Accepts older configs that only stored baseBranch. Passthrough keeps extra keys. */
+export const storedConfigSchema = z
+  .object({
+    baseBranch: z.string().min(1),
+    reviewBranch: z.string().min(1).optional(),
+    ...tipShaFields,
+  })
+  .passthrough()
 
 export const createLineCommentSchema = z
   .object({
