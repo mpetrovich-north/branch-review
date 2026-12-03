@@ -1,6 +1,7 @@
-import { mkdir, readFile, writeFile, access } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile, access } from 'node:fs/promises'
 import path from 'node:path'
 import { ulid } from 'ulid'
+import { withFileLock } from './file-lock.js'
 import {
   branchExists,
   detectDefaultBranch,
@@ -12,6 +13,8 @@ import {
   configSchema,
   createCommentSchema,
   storedConfigSchema,
+  addCommentReplySchema,
+  updateCommentReplySchema,
   updateCommentSchema,
   setReviewedSchema,
   upsertMessageEditSchema,
@@ -19,14 +22,17 @@ import {
   type CommentsFile,
   type MessageEdit,
   type ReviewConfig,
+  type UpdateCommentInput,
 } from './schema.js'
 
 export type StoredConfig = {
   baseBranch: string
   reviewBranch?: string
+  autoApply?: boolean
+  autoApplyDriver?: 'cursor' | 'claude' | 'mcp'
+  autoApplyDelaySeconds?: number
   reviewTipSha?: string
   baseTipSha?: string
-  [key: string]: unknown
 }
 
 const REVIEW_DIR = '.branch-review'
@@ -49,6 +55,17 @@ function commentsPath(repoPath: string, branch: string): string {
   return path.join(reviewRoot(repoPath), 'comments', `${branchSlug(branch)}.json`)
 }
 
+function commentsLockPath(repoPath: string, branch: string): string {
+  return `${commentsPath(repoPath, branch)}.lock`
+}
+
+/** Rename is atomic, so a reader never observes a half-written file. */
+async function writeJsonAtomic(target: string, value: unknown): Promise<void> {
+  const temp = `${target}.${process.pid}.tmp`
+  await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  await rename(temp, target)
+}
+
 async function ensureReviewDir(repoPath: string): Promise<void> {
   const root = reviewRoot(repoPath)
   const commentsDir = path.join(root, 'comments')
@@ -69,12 +86,10 @@ async function sanitizeConfig(
   repoPath: string,
   config: StoredConfig,
 ): Promise<StoredConfig | null> {
-  let reviewBranch =
-    typeof config.reviewBranch === 'string' ? config.reviewBranch : undefined
+  let reviewBranch = config.reviewBranch
   let baseBranch = config.baseBranch
-  let reviewTipSha =
-    typeof config.reviewTipSha === 'string' ? config.reviewTipSha : undefined
-  let baseTipSha = typeof config.baseTipSha === 'string' ? config.baseTipSha : undefined
+  let reviewTipSha = config.reviewTipSha
+  let baseTipSha = config.baseTipSha
   let changed = false
 
   if (reviewBranch && !(await branchExists(repoPath, reviewBranch))) {
@@ -115,6 +130,7 @@ async function sanitizeConfig(
     changed = true
   }
 
+  // Keep tip SHAs fresh so a later `git branch -m` can heal by tip.
   if (reviewBranch) {
     try {
       const tip = await resolveCommitish(repoPath, reviewBranch)
@@ -123,7 +139,7 @@ async function sanitizeConfig(
         changed = true
       }
     } catch {
-      /* leave the prior tip */
+      /* branchExists passed; leave the prior tip if resolve races */
     }
   }
   try {
@@ -137,19 +153,20 @@ async function sanitizeConfig(
   }
 
   const next: StoredConfig = {
-    ...config,
     baseBranch,
+    ...(reviewBranch ? { reviewBranch } : {}),
+    ...(config.autoApply !== undefined ? { autoApply: config.autoApply } : {}),
+    ...(config.autoApplyDriver ? { autoApplyDriver: config.autoApplyDriver } : {}),
+    ...(config.autoApplyDelaySeconds !== undefined
+      ? { autoApplyDelaySeconds: config.autoApplyDelaySeconds }
+      : {}),
     ...(reviewTipSha ? { reviewTipSha } : {}),
     ...(baseTipSha ? { baseTipSha } : {}),
   }
-  if (reviewBranch) next.reviewBranch = reviewBranch
-  else delete next.reviewBranch
-  if (!reviewTipSha) delete next.reviewTipSha
-  if (!baseTipSha) delete next.baseTipSha
 
   if (changed) {
     await ensureReviewDir(repoPath)
-    await writeFile(configPath(repoPath), `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+    await writeJsonAtomic(configPath(repoPath), next)
   }
   return next
 }
@@ -157,7 +174,7 @@ async function sanitizeConfig(
 export async function readConfig(repoPath: string): Promise<StoredConfig | null> {
   try {
     const raw = await readFile(configPath(repoPath), 'utf8')
-    const parsed = storedConfigSchema.parse(JSON.parse(raw)) as StoredConfig
+    const parsed = storedConfigSchema.parse(JSON.parse(raw))
     return await sanitizeConfig(repoPath, parsed)
   } catch {
     return null
@@ -183,13 +200,27 @@ export async function writeConfig(repoPath: string, config: ReviewConfig): Promi
   } catch {
     /* tip stamped on the next successful read/write */
   }
-  const stored = {
+  const stored: StoredConfig = {
     ...parsed,
     ...(reviewTipSha ? { reviewTipSha } : {}),
     ...(baseTipSha ? { baseTipSha } : {}),
   }
-  await writeFile(configPath(repoPath), `${JSON.stringify(stored, null, 2)}\n`, 'utf8')
+  await writeJsonAtomic(configPath(repoPath), stored)
   return parsed
+}
+
+type SchemaIssue = { path: (string | number)[]; message: string }
+
+/** Point at the offending field; a zod error stringifies to unreadable json. */
+function describeReadFailure(error: unknown): string {
+  if (error !== null && typeof error === 'object' && 'issues' in error) {
+    const [issue] = (error as { issues: SchemaIssue[] }).issues
+    if (issue !== undefined) {
+      const where = issue.path.length > 0 ? issue.path.join('.') : 'the file'
+      return `${where} is not valid (${issue.message})`
+    }
+  }
+  return error instanceof Error ? (error.message.split('\n')[0] ?? 'unreadable') : String(error)
 }
 
 function emptyCommentsFile(branch: string, baseBranch: string): CommentsFile {
@@ -239,11 +270,29 @@ export async function readComments(
   baseBranch: string,
 ): Promise<CommentsFile> {
   await ensureReviewDir(repoPath)
+  const target = commentsPath(repoPath, branch)
+
+  let raw: string
   try {
-    const raw = await readFile(commentsPath(repoPath, branch), 'utf8')
+    raw = await readFile(target, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return emptyCommentsFile(branch, baseBranch)
+    }
+    throw error
+  }
+
+  try {
     return commentsFileSchema.parse(migrateLegacyLineRange(JSON.parse(raw)))
-  } catch {
-    return emptyCommentsFile(branch, baseBranch)
+  } catch (error) {
+    const detail = describeReadFailure(error)
+    throw Object.assign(
+      new Error(
+        `Could not read ${target}: ${detail}. Fix or move that file. ` +
+          'Treating it as empty would discard the comments it holds.',
+      ),
+      { status: 500 },
+    )
   }
 }
 
@@ -253,12 +302,28 @@ async function writeCommentsFile(repoPath: string, file: CommentsFile): Promise<
     ...file,
     updatedAt: new Date().toISOString(),
   })
-  await writeFile(
-    commentsPath(repoPath, parsed.branch),
-    `${JSON.stringify(parsed, null, 2)}\n`,
-    'utf8',
-  )
+  await writeJsonAtomic(commentsPath(repoPath, parsed.branch), parsed)
   return parsed
+}
+
+/**
+ * Run a read-modify-write on the comments file while holding its lock, so a
+ * concurrent writer in another process cannot drop the change.
+ */
+export async function mutateComments(
+  repoPath: string,
+  branch: string,
+  baseBranch: string,
+  mutate: (file: CommentsFile) => void,
+): Promise<CommentsFile> {
+  await ensureReviewDir(repoPath)
+  return withFileLock(commentsLockPath(repoPath, branch), async () => {
+    const file = await readComments(repoPath, branch, baseBranch)
+    mutate(file)
+    file.branch = branch
+    file.baseBranch = baseBranch
+    return writeCommentsFile(repoPath, file)
+  })
 }
 
 function normalizeSnippet(snippet: string | undefined): string | undefined {
@@ -274,67 +339,69 @@ export async function addComment(
   input: unknown,
 ): Promise<CommentsFile> {
   const data = createCommentSchema.parse(input)
-  const file = await readComments(repoPath, branch, baseBranch)
+  const stored = await readConfig(repoPath)
+  const scheduleAuto = stored?.autoApply === true
+  const delaySeconds =
+    typeof stored?.autoApplyDelaySeconds === 'number' && stored.autoApplyDelaySeconds >= 0
+      ? stored.autoApplyDelaySeconds
+      : 0
+  const delayMs = scheduleAuto ? delaySeconds * 1000 : 0
 
-  let comment: Comment
-  if (data.kind === 'line') {
-    comment = {
-      id: ulid(),
-      kind: 'line',
-      commitSha: data.commitSha,
-      path: data.path,
-      line: data.line,
-      lineType: data.lineType,
-      body: data.body,
-      createdAt: new Date().toISOString(),
+  return mutateComments(repoPath, branch, baseBranch, (file) => {
+    let comment: Comment
+    if (data.kind === 'line') {
+      comment = {
+        id: ulid(),
+        kind: 'line',
+        commitSha: data.commitSha,
+        path: data.path,
+        line: data.line,
+        lineType: data.lineType,
+        body: data.body,
+        createdAt: new Date().toISOString(),
+      }
+      if (data.startLine !== undefined && data.startLine !== data.line) {
+        comment.startLine = data.startLine
+      }
+      const snippet = normalizeSnippet(data.snippet)
+      if (snippet !== undefined) {
+        comment.snippet = snippet
+      }
+    } else if (data.kind === 'file') {
+      comment = {
+        id: ulid(),
+        kind: 'file',
+        commitSha: data.commitSha,
+        path: data.path,
+        body: data.body,
+        createdAt: new Date().toISOString(),
+      }
+    } else {
+      comment = {
+        id: ulid(),
+        kind: 'commit',
+        commitSha: data.commitSha,
+        body: data.body,
+        createdAt: new Date().toISOString(),
+      }
     }
-    if (data.startLine !== undefined && data.startLine !== data.line) {
-      comment.startLine = data.startLine
-    }
-    const snippet = normalizeSnippet(data.snippet)
-    if (snippet !== undefined) {
-      comment.snippet = snippet
-    }
-  } else if (data.kind === 'file') {
-    comment = {
-      id: ulid(),
-      kind: 'file',
-      commitSha: data.commitSha,
-      path: data.path,
-      body: data.body,
-      createdAt: new Date().toISOString(),
-    }
-  } else {
-    comment = {
-      id: ulid(),
-      kind: 'commit',
-      commitSha: data.commitSha,
-      body: data.body,
-      createdAt: new Date().toISOString(),
-    }
-  }
 
-  file.baseBranch = baseBranch
-  file.branch = branch
-  file.comments.push(comment)
-  return writeCommentsFile(repoPath, file)
+    if (scheduleAuto) {
+      comment.autoApplyPaused = false
+      if (delayMs <= 0) {
+        comment.dispatched = true
+        comment.dispatchedAt = new Date().toISOString()
+      } else {
+        comment.autoApplyDueAt = new Date(Date.now() + delayMs).toISOString()
+      }
+    }
+
+    file.comments.push(comment)
+  })
 }
 
-export async function updateComment(
-  repoPath: string,
-  branch: string,
-  baseBranch: string,
-  commentId: string,
-  input: unknown,
-): Promise<CommentsFile> {
-  const data = updateCommentSchema.parse(input)
-  const file = await readComments(repoPath, branch, baseBranch)
-  const index = file.comments.findIndex((c) => c.id === commentId)
-  if (index === -1) {
-    throw Object.assign(new Error(`Comment not found: ${commentId}`), { status: 404 })
-  }
-  const existing = file.comments[index]!
-  const next: Comment = { ...existing }
+function applyCommentUpdate(comment: Comment, data: UpdateCommentInput): Comment {
+  const next: Comment = { ...comment }
   if (data.body !== undefined) {
     next.body = data.body
   }
@@ -347,10 +414,232 @@ export async function updateComment(
       delete next.resolvedAt
     }
   }
-  file.comments[index] = next
-  file.baseBranch = baseBranch
-  file.branch = branch
-  return writeCommentsFile(repoPath, file)
+  if (data.dispatched !== undefined) {
+    if (data.dispatched) {
+      next.dispatched = true
+      next.dispatchedAt = new Date().toISOString()
+      delete next.autoApplyDueAt
+      delete next.autoApplyPaused
+      delete next.autoApplyPausedRemainingMs
+    } else {
+      delete next.dispatched
+      delete next.dispatchedAt
+      delete next.applyingAt
+      delete next.applyError
+    }
+  }
+
+  if (data.autoApplyPaused !== undefined) {
+    if (data.autoApplyPaused) {
+      next.autoApplyPaused = true
+      const dueMs = next.autoApplyDueAt ? new Date(next.autoApplyDueAt).getTime() : Date.now()
+      const remaining = Math.max(0, dueMs - Date.now())
+      next.autoApplyPausedRemainingMs = remaining
+      delete next.autoApplyDueAt
+    } else {
+      delete next.autoApplyPaused
+      const remaining = next.autoApplyPausedRemainingMs ?? 0
+      delete next.autoApplyPausedRemainingMs
+      next.autoApplyDueAt = new Date(Date.now() + remaining).toISOString()
+    }
+  }
+
+  return next
+}
+
+function reopenCommentForAgent(comment: Comment): void {
+  delete comment.resolved
+  delete comment.resolvedAt
+  delete comment.applyingAt
+  delete comment.applyError
+}
+
+function dispatchCommentToAgent(comment: Comment): void {
+  comment.dispatched = true
+  comment.dispatchedAt = new Date().toISOString()
+  delete comment.autoApplyDueAt
+  delete comment.autoApplyPaused
+  delete comment.autoApplyPausedRemainingMs
+}
+
+function queueForAutoApply(comment: Comment, scheduleAuto: boolean, delayMs: number): void {
+  if (!scheduleAuto) {
+    return
+  }
+
+  comment.autoApplyPaused = false
+  delete comment.autoApplyPausedRemainingMs
+  if (delayMs <= 0) {
+    dispatchCommentToAgent(comment)
+    delete comment.autoApplyDueAt
+  } else {
+    delete comment.dispatched
+    delete comment.dispatchedAt
+    comment.autoApplyDueAt = new Date(Date.now() + delayMs).toISOString()
+  }
+}
+
+/** Reopens the comment and sends the full thread to the agent after a reviewer edits a reply. */
+function handoffThreadAfterReplyChange(comment: Comment, scheduleAuto: boolean, delayMs: number): void {
+  reopenCommentForAgent(comment)
+  queueForAutoApply(comment, scheduleAuto, delayMs)
+  if (!scheduleAuto) {
+    dispatchCommentToAgent(comment)
+  }
+}
+
+export async function addCommentReply(
+  repoPath: string,
+  branch: string,
+  baseBranch: string,
+  commentId: string,
+  input: unknown,
+): Promise<CommentsFile> {
+  const data = addCommentReplySchema.parse(input)
+  const stored = await readConfig(repoPath)
+  const scheduleAuto = stored?.autoApply === true
+  const delaySeconds =
+    typeof stored?.autoApplyDelaySeconds === 'number' && stored.autoApplyDelaySeconds >= 0
+      ? stored.autoApplyDelaySeconds
+      : 0
+  const delayMs = scheduleAuto ? delaySeconds * 1000 : 0
+
+  return mutateComments(repoPath, branch, baseBranch, (file) => {
+    const index = file.comments.findIndex((c) => c.id === commentId)
+    if (index === -1) {
+      throw Object.assign(new Error(`Comment not found: ${commentId}`), { status: 404 })
+    }
+    const comment = file.comments[index]!
+    const reply = {
+      id: ulid(),
+      role: 'reviewer' as const,
+      body: data.body,
+      createdAt: new Date().toISOString(),
+    }
+    comment.replies = [...(comment.replies ?? []), reply]
+    reopenCommentForAgent(comment)
+    queueForAutoApply(comment, scheduleAuto, delayMs)
+  })
+}
+
+export async function updateCommentReply(
+  repoPath: string,
+  branch: string,
+  baseBranch: string,
+  commentId: string,
+  replyId: string,
+  input: unknown,
+): Promise<CommentsFile> {
+  const data = updateCommentReplySchema.parse(input)
+  const stored = await readConfig(repoPath)
+  const scheduleAuto = stored?.autoApply === true
+  const delaySeconds =
+    typeof stored?.autoApplyDelaySeconds === 'number' && stored.autoApplyDelaySeconds >= 0
+      ? stored.autoApplyDelaySeconds
+      : 0
+  const delayMs = scheduleAuto ? delaySeconds * 1000 : 0
+
+  return mutateComments(repoPath, branch, baseBranch, (file) => {
+    const index = file.comments.findIndex((c) => c.id === commentId)
+    if (index === -1) {
+      throw Object.assign(new Error(`Comment not found: ${commentId}`), { status: 404 })
+    }
+    const comment = file.comments[index]!
+    const replies = comment.replies ?? []
+    const replyIndex = replies.findIndex((reply) => reply.id === replyId)
+    if (replyIndex === -1) {
+      throw Object.assign(new Error(`Reply not found: ${replyId}`), { status: 404 })
+    }
+    const reply = replies[replyIndex]!
+    if (reply.role !== 'reviewer') {
+      throw Object.assign(new Error('Only reviewer replies can be edited'), { status: 400 })
+    }
+    const nextReplies = [...replies]
+    nextReplies[replyIndex] = { ...reply, body: data.body }
+    comment.replies = nextReplies
+    handoffThreadAfterReplyChange(comment, scheduleAuto, delayMs)
+  })
+}
+
+export async function deleteCommentReply(
+  repoPath: string,
+  branch: string,
+  baseBranch: string,
+  commentId: string,
+  replyId: string,
+): Promise<CommentsFile> {
+  return mutateComments(repoPath, branch, baseBranch, (file) => {
+    const index = file.comments.findIndex((c) => c.id === commentId)
+    if (index === -1) {
+      throw Object.assign(new Error(`Comment not found: ${commentId}`), { status: 404 })
+    }
+    const comment = file.comments[index]!
+    if (replyId === 'legacy-agent') {
+      if (!comment.agentReply) {
+        throw Object.assign(new Error(`Reply not found: ${replyId}`), { status: 404 })
+      }
+      delete comment.agentReply
+      return
+    }
+    const replies = comment.replies ?? []
+    const next = replies.filter((reply) => reply.id !== replyId)
+    if (next.length === replies.length) {
+      throw Object.assign(new Error(`Reply not found: ${replyId}`), { status: 404 })
+    }
+    comment.replies = next.length > 0 ? next : undefined
+    if (comment.replies === undefined) {
+      delete comment.replies
+    }
+  })
+}
+
+export async function updateComment(
+  repoPath: string,
+  branch: string,
+  baseBranch: string,
+  commentId: string,
+  input: unknown,
+): Promise<CommentsFile> {
+  const data = updateCommentSchema.parse(input)
+
+  return mutateComments(repoPath, branch, baseBranch, (file) => {
+    const index = file.comments.findIndex((c) => c.id === commentId)
+    if (index === -1) {
+      throw Object.assign(new Error(`Comment not found: ${commentId}`), { status: 404 })
+    }
+    file.comments[index] = applyCommentUpdate(file.comments[index]!, data)
+  })
+}
+
+/**
+ * Apply one patch to every listed comment in a single write. Sending a review
+ * to an agent touches many comments at once, and one write keeps the file
+ * consistent for anyone reading it.
+ */
+export async function updateComments(
+  repoPath: string,
+  branch: string,
+  baseBranch: string,
+  commentIds: string[],
+  input: unknown,
+): Promise<CommentsFile> {
+  const data = updateCommentSchema.parse(input)
+  const wanted = new Set(commentIds)
+
+  return mutateComments(repoPath, branch, baseBranch, (file) => {
+    const found = new Set<string>()
+    file.comments = file.comments.map((comment) => {
+      if (!wanted.has(comment.id)) return comment
+      found.add(comment.id)
+      return applyCommentUpdate(comment, data)
+    })
+    const missing = [...wanted].filter((id) => !found.has(id))
+    if (missing.length > 0) {
+      throw Object.assign(new Error(`Comments not found: ${missing.join(', ')}`), {
+        status: 404,
+      })
+    }
+  })
 }
 
 export async function deleteComment(
@@ -359,11 +648,9 @@ export async function deleteComment(
   baseBranch: string,
   commentId: string,
 ): Promise<CommentsFile> {
-  const file = await readComments(repoPath, branch, baseBranch)
-  file.comments = file.comments.filter((c) => c.id !== commentId)
-  file.baseBranch = baseBranch
-  file.branch = branch
-  return writeCommentsFile(repoPath, file)
+  return mutateComments(repoPath, branch, baseBranch, (file) => {
+    file.comments = file.comments.filter((c) => c.id !== commentId)
+  })
 }
 
 export async function upsertMessageEdit(
@@ -374,32 +661,31 @@ export async function upsertMessageEdit(
   input: unknown,
 ): Promise<CommentsFile> {
   const data = upsertMessageEditSchema.parse(input)
-  const file = await readComments(repoPath, branch, baseBranch)
-  const edits = { ...(file.messageEdits ?? {}) }
-  const current: MessageEdit = { ...(edits[commitSha] ?? {}) }
 
-  if (data.subject === null) {
-    delete current.subject
-  } else if (data.subject !== undefined) {
-    current.subject = data.subject
-  }
+  return mutateComments(repoPath, branch, baseBranch, (file) => {
+    const edits = { ...(file.messageEdits ?? {}) }
+    const current: MessageEdit = { ...(edits[commitSha] ?? {}) }
 
-  if (data.body === null) {
-    delete current.body
-  } else if (data.body !== undefined) {
-    current.body = data.body
-  }
+    if (data.subject === null) {
+      delete current.subject
+    } else if (data.subject !== undefined) {
+      current.subject = data.subject
+    }
 
-  if (current.subject === undefined && current.body === undefined) {
-    delete edits[commitSha]
-  } else {
-    edits[commitSha] = current
-  }
+    if (data.body === null) {
+      delete current.body
+    } else if (data.body !== undefined) {
+      current.body = data.body
+    }
 
-  file.messageEdits = edits
-  file.baseBranch = baseBranch
-  file.branch = branch
-  return writeCommentsFile(repoPath, file)
+    if (current.subject === undefined && current.body === undefined) {
+      delete edits[commitSha]
+    } else {
+      edits[commitSha] = current
+    }
+
+    file.messageEdits = edits
+  })
 }
 
 export async function setReviewed(
@@ -410,15 +696,34 @@ export async function setReviewed(
   input: unknown,
 ): Promise<CommentsFile> {
   const data = setReviewedSchema.parse(input)
-  const file = await readComments(repoPath, branch, baseBranch)
-  const set = new Set(file.reviewedShas ?? [])
-  if (data.reviewed) {
-    set.add(commitSha)
-  } else {
-    set.delete(commitSha)
+
+  return mutateComments(repoPath, branch, baseBranch, (file) => {
+    const set = new Set(file.reviewedShas ?? [])
+    if (data.reviewed) {
+      set.add(commitSha)
+    } else {
+      set.delete(commitSha)
+    }
+    file.reviewedShas = [...set]
+  })
+}
+
+export type ActiveReview = {
+  config: ReviewConfig
+  file: CommentsFile
+}
+
+/** Config plus the comments file for the branch currently under review. */
+export async function readActiveReview(repoPath: string): Promise<ActiveReview> {
+  const config = await readConfig(repoPath)
+  if (!isConfigReady(config)) {
+    throw Object.assign(
+      new Error(
+        'No review configured for this repo. Choose a review branch and a base branch in branch-review first.',
+      ),
+      { status: 400 },
+    )
   }
-  file.reviewedShas = [...set]
-  file.baseBranch = baseBranch
-  file.branch = branch
-  return writeCommentsFile(repoPath, file)
+  const file = await readComments(repoPath, config.reviewBranch, config.baseBranch)
+  return { config, file }
 }
