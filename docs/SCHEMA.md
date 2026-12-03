@@ -7,13 +7,26 @@
   "baseBranch": "main",
   "reviewBranch": "feat/my-branch",
   "reviewTipSha": "abc1234def5678...",
-  "baseTipSha": "fedcba9876543210..."
+  "baseTipSha": "fedcba9876543210...",
+  "autoApply": false,
+  "autoApplyDriver": "cursor",
+  "autoApplyDelaySeconds": 0
 }
 ```
 
 `reviewBranch` is the branch whose commits you inspect. The app reads that ref; it does not check out or change the branch on disk.
 
 `reviewTipSha` / `baseTipSha` are written on save and refreshed on read. If a branch is renamed (`git branch -m`) and the old name is gone, the next read remaps the name from the tip SHA. If the tip is also gone, the missing branch field is cleared so `/api/commits` does not fail on a stale name.
+
+Auto-apply fields, all optional:
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| `autoApply` | `true` / `false` | When `true`, a new comment is sent by itself after `autoApplyDelaySeconds`. It does not gate comments you send with the sparkle. |
+| `autoApplyDriver` | `cursor`, `claude`, `mcp` | Which agent applies sent comments. `mcp` means the server does nothing and your own agent polls. When absent, the server uses the first ready CLI, or `mcp` if none is ready. |
+| `autoApplyDelaySeconds` | `0` to `300` | Countdown before an auto-sent comment is applied. |
+
+See [AUTO_APPLY.md](AUTO_APPLY.md).
 
 ## `comments/<branch-slug>.json`
 
@@ -102,6 +115,23 @@ resolved instead of deleting it.
 - Omit `resolved` / `resolvedAt` (or set `resolved` to `false`) for open comments.
 - Apply mode must set these fields after a successful fix; do not remove the comment object.
 - Hard delete remains available for mistakes only.
+
+### Comments sent to an agent
+
+Optional on any comment kind. Set when the reviewer hands the comment to an
+agent with the sparkle button, or by an MCP client writing the same fields.
+
+```json
+{
+  "dispatched": true,
+  "dispatchedAt": "2026-09-17T21:05:00.000Z"
+}
+```
+
+- Omit `dispatched` / `dispatchedAt` (or set `dispatched` to `false`) when the comment has not been sent.
+- Taking the comment back clears both fields.
+- Resolving keeps them, so the record shows an agent handled it.
+- `dispatched` and `resolved` are independent. An agent's queue is the comments where `dispatched` is true and `resolved` is not.
 
 ### Message edits
 
