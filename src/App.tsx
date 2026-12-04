@@ -701,20 +701,17 @@ export default function App() {
       const listed = await pickRepoRoot()
       if (listed.cancelled) return
       setRepos(listed.repos)
-      const next = pickInitialRepo(listed.repos)
+      // The list also holds recent repos from elsewhere. Switch only to a repo
+      // in the chosen folder, or the current repo would stay selected.
+      const chosenRoot = listed.roots[0]?.replace(/\/+$/, '') ?? ''
+      const reposInRoot = listed.repos.filter(
+        (r) => r.path === chosenRoot || r.path.startsWith(`${chosenRoot}/`),
+      )
+      const next =
+        reposInRoot.find((r) => r.path === chosenRoot)?.path ??
+        pickInitialRepo(reposInRoot)
       if (!next) {
-        setActiveRepoPath(null)
-        setRepoPath(null)
-        setMeta(null)
-        setCommits([])
-        setBranchStats(null)
-        setFiles([])
-        setComments([])
-        setMessageEdits({})
-        setSelectedSha(null)
-        setReviewDraft('')
-        setBaseDraft('')
-        hydrated.current = false
+        setError('No repos found in that directory.')
         return
       }
       await loadRepo(next)

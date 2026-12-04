@@ -35,6 +35,7 @@ import {
   listRepos,
   parseScanRoot,
 } from './repos.js'
+import { listRecentRepoPaths, recordRecentRepo } from './recent-repos.js'
 import { pickDirectory } from './pick-directory.js'
 import { localOnly } from './local-only.js'
 import { detectDrivers } from './apply/doctor.js'
@@ -99,7 +100,9 @@ async function resolveRepo(req: express.Request): Promise<string> {
     })
   }
   try {
-    return await assertAllowedRepo(String(raw), allowedRoots)
+    const repoPath = await assertAllowedRepo(String(raw), allowedRoots)
+    await recordRecentRepo(repoPath)
+    return repoPath
   } catch (error) {
     throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
       status: 400,
@@ -170,7 +173,10 @@ async function respondWithRepos(
   res: express.Response,
   extra: Record<string, unknown> = {},
 ): Promise<void> {
-  const repos = await listRepos(roots)
+  const recentPaths = await listRecentRepoPaths()
+  // Recent repos must stay selectable even when outside the current scan roots.
+  rememberAllowedRoots(recentPaths)
+  const repos = await listRepos(roots, recentPaths)
   res.json({ roots, fromCli, repos, ...extra })
 }
 

@@ -56,9 +56,19 @@ async function isGitWorkTree(dir: string): Promise<boolean> {
   }
 }
 
-/** Find git repos at the scan root itself and in its immediate child folders. */
-export async function listRepos(roots: string[]): Promise<RepoInfo[]> {
+/**
+ * Find git repos at the scan root itself and in its immediate child folders,
+ * plus repos used before (`recentPaths`) even when they are outside the roots.
+ */
+export async function listRepos(
+  roots: string[],
+  recentPaths: string[] = [],
+): Promise<RepoInfo[]> {
   const found = new Map<string, RepoInfo>()
+
+  for (const recentPath of recentPaths) {
+    found.set(recentPath, { path: recentPath, name: path.basename(recentPath) })
+  }
 
   for (const root of roots) {
     if (await isGitWorkTree(root)) {
