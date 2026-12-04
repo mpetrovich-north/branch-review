@@ -1715,8 +1715,12 @@ function FileDiffSection({
             <div className="unified-diff-content">
               {displayFile.lines.map((line, idx) => {
                 if (line.kind === 'dots' && line.expand) {
-                  const { gapFrom, edge, amount } = line.expand
-                  const label = `Show ${amount} more ${amount === 1 ? 'line' : 'lines'}`
+                  const { gapFrom, edge, amount, remaining } = line.expand
+                  const stepLabel = `Show ${amount} more ${amount === 1 ? 'line' : 'lines'}`
+                  const label =
+                    remaining > amount
+                      ? `${stepLabel} (⌥/⇧-click for all ${remaining})`
+                      : stepLabel
                   return (
                     <div
                       key={rowKey(line, idx)}
@@ -1725,11 +1729,19 @@ function FileDiffSection({
                       tabIndex={0}
                       aria-label={label}
                       title={label}
-                      onClick={() => void expandGap(gapFrom, edge, amount)}
+                      onMouseDown={(e) => {
+                        // Shift-click would otherwise extend a text selection.
+                        if (e.shiftKey || e.altKey) e.preventDefault()
+                      }}
+                      onClick={(e) => {
+                        const reveal = e.altKey || e.shiftKey ? remaining : amount
+                        void expandGap(gapFrom, edge, reveal)
+                      }}
                       onKeyDown={(e) => {
                         if (e.key !== 'Enter' && e.key !== ' ') return
                         e.preventDefault()
-                        void expandGap(gapFrom, edge, amount)
+                        const reveal = e.altKey || e.shiftKey ? remaining : amount
+                        void expandGap(gapFrom, edge, reveal)
                       }}
                     >
                       <span className="gutter gutter-old">···</span>

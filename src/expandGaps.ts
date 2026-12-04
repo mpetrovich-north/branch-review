@@ -4,9 +4,10 @@
  *
  * A gap is the run of unchanged lines hidden between two hunks (or after the
  * last hunk). A click on a dots row reveals lines from the end of the gap that
- * is nearest the diff. The reveal state is two counts per gap: lines revealed
- * from the top of the gap (just below the hunk above) and from the bottom (just
- * above the hunk below).
+ * is nearest the diff. A plain click reveals a small step. ⌥/⇧-click reveals
+ * the rest of that hidden run. The reveal state is two counts per gap: lines
+ * revealed from the top of the gap (just below the hunk above) and from the
+ * bottom (just above the hunk below).
  *
  * A gap row may be followed by `scope` rows, the signature of the declaration
  * that encloses the hunk below. The signature sits between two dots rows, one
@@ -95,6 +96,7 @@ function dotsRow(gap: DiffGap, edge: DiffExpand['edge'], hidden: number): DiffLi
     gapFrom: gap.from,
     edge,
     amount: Math.min(EXPAND_STEP, hidden),
+    remaining: hidden,
   }
   return { type: 'meta', content: '', oldLine: null, newLine: null, kind: 'dots', expand }
 }

@@ -173,8 +173,10 @@ export type DiffExpand = {
   gapFrom: number
   /** The end of the hidden lines that the click reveals from. */
   edge: 'top' | 'bottom'
-  /** How many lines the click reveals. */
+  /** How many lines a plain click reveals (capped at the expand step). */
   amount: number
+  /** How many lines are still hidden on this edge (⌥/⇧-click reveals all). */
+  remaining: number
 }
 
 export type DiffLine = {
