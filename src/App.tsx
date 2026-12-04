@@ -811,11 +811,36 @@ export default function App() {
     }
     setApplyingReviewFixes(true)
     setError(null)
+
     try {
       await applyReviewFixes()
-      await loadReviewData()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to apply review fixes')
+      setApplyingReviewFixes(false)
+      return
+    }
+
+    // Apply already rewrote the branch. Refresh config tips, then reload. A reload
+    // failure must not look like the apply itself failed.
+    try {
+      const reviewBranch = reviewDraft.trim()
+      const baseBranch = baseDraft.trim()
+      if (reviewBranch && baseBranch) {
+        const { config } = await saveConfig({
+          baseBranch,
+          reviewBranch,
+          autoApply: meta?.config?.autoApply,
+          autoApplyDriver: meta?.config?.autoApplyDriver,
+          autoApplyDelaySeconds: meta?.config?.autoApplyDelaySeconds ?? 0,
+        })
+        setMeta((current) => (current ? { ...current, config } : current))
+      } else {
+        setMeta(await fetchMeta())
+      }
+      await loadReviewData()
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : 'Unknown error'
+      setError(`Review fixes applied, but the view failed to refresh: ${detail}`)
     } finally {
       setApplyingReviewFixes(false)
     }

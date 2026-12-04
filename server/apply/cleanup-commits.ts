@@ -9,7 +9,13 @@ import {
   resolveCommitish,
   type CommitSummary,
 } from '../git.js'
-import { isConfigReady, mutateComments, readComments, readConfig } from '../review-store.js'
+import {
+  isConfigReady,
+  mutateComments,
+  readComments,
+  readConfig,
+  writeConfig,
+} from '../review-store.js'
 import type { Comment, CommentsFile, MessageEdit } from '../schema.js'
 import { reanchorLineCommentsOnCommits } from './reanchor-line-comments.js'
 import {
@@ -399,6 +405,16 @@ export async function applyReviewFixes(repoPath: string): Promise<ApplyReviewFix
       })
     }
   }
+
+  // Stamp post-rewrite tip SHAs so the next /api/commits read does not rely on
+  // sanitize alone (and so a brief sanitize race cannot clear a ready config).
+  await writeConfig(repoPath, {
+    baseBranch,
+    reviewBranch,
+    autoApply: config.autoApply,
+    autoApplyDriver: config.autoApplyDriver,
+    autoApplyDelaySeconds: config.autoApplyDelaySeconds,
+  })
 
   return {
     folded: fixCommits.length,
