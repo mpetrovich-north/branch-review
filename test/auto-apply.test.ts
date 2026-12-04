@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { access, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, test } from 'node:test'
 import { tickRepo } from '../server/apply/orchestrator.js'
@@ -147,21 +147,49 @@ describe('tickRepo', () => {
     }
   })
 
-  test('when the apply agent is mcp then the sent comment is left for the reviewer agent and no worktree is made', async () => {
+  test('when the agent commits in the worktree then the change is discarded and the comment keeps the reason', async () => {
     const fixture = await createFixtureRepo()
-    const bin = await createFakeBin({ 'cursor-agent': 'echo "should never run" >> calc.js' })
+    const bin = await createFakeBin({
+      'cursor-agent':
+        'echo "// sneaky" >> calc.js\ngit add -A\ngit commit --quiet -m "agent commit"\necho done',
+    })
     try {
-      const id = await seedSentComment(fixture, { autoApplyDriver: 'mcp' }, 'Rename sum to total')
+      const id = await seedSentComment(fixture, { autoApplyDriver: 'cursor' }, 'Rename sum to total')
       await withEnv({ ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}` }, () =>
         tickRepo(fixture.repoPath),
       )
 
       const comment = await readOne(fixture, id)
-      const worktrees = path.join(fixture.repoPath, '.branch-review', 'worktrees')
-      assert.equal(comment.dispatched, true)
+      const tipAfter = (await git(fixture.repoPath, ['rev-parse', 'feat/sum'])).trim()
+      assert.equal(tipAfter, fixture.reviewSha)
       assert.equal(comment.resolved, undefined)
-      assert.equal(comment.applyingAt, undefined)
-      await assert.rejects(() => access(worktrees))
+      assert.equal(comment.dispatched, undefined)
+      assert.match(comment.applyError ?? '', /only add new commits/)
+    } finally {
+      await bin.cleanup()
+      await fixture.cleanup()
+    }
+  })
+
+  test('when the agent says the comment needs a history rewrite then the comment waits for Apply review fixes', async () => {
+    const fixture = await createFixtureRepo()
+    const bin = await createFakeBin({ 'cursor-agent': 'echo HISTORY_REWRITE_NEEDED' })
+    try {
+      const id = await seedSentComment(
+        fixture,
+        { autoApplyDriver: 'cursor' },
+        'Split this commit into two',
+      )
+      await withEnv({ ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}` }, () =>
+        tickRepo(fixture.repoPath),
+      )
+
+      const comment = await readOne(fixture, id)
+      const tipAfter = (await git(fixture.repoPath, ['rev-parse', 'feat/sum'])).trim()
+      assert.equal(tipAfter, fixture.reviewSha)
+      assert.equal(comment.resolved, undefined)
+      assert.equal(comment.dispatched, undefined)
+      assert.match(comment.applyError ?? '', /Apply review fixes/)
     } finally {
       await bin.cleanup()
       await fixture.cleanup()

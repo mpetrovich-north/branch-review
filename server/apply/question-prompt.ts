@@ -57,6 +57,13 @@ export function latestReviewerInstruction(comment: Comment): string {
   return comment.body
 }
 
+/**
+ * The sparkle and auto-apply only add commits. When a comment needs a history
+ * rewrite (split, combine, reorder), the agent replies with this marker and the
+ * comment waits for Apply review fixes.
+ */
+export const HISTORY_REWRITE_MARKER = 'HISTORY_REWRITE_NEEDED'
+
 export function buildFixPrompt(
   contextText: string,
   comment: Comment,
@@ -66,8 +73,10 @@ export function buildFixPrompt(
   const lines = [
     'You are applying one code review comment. Make only the change requested.',
     'Edit files in this repo. Do not amend existing commits; leave changes unstaged or staged only.',
+    'Never run git commands that change history (commit, amend, rebase, reset, cherry-pick).',
     'When finished, stop. Do not commit (the tool commits for you).',
-    'You must modify at least one file. Do not reply with text only.',
+    `If the comment asks to split, combine, reorder, drop or reword commits, make no edits. Reply with exactly ${HISTORY_REWRITE_MARKER} and nothing else.`,
+    'Otherwise you must modify at least one file. Do not reply with text only.',
   ]
   if (primaryPath) {
     lines.push(`Primary file: ${primaryPath}`)

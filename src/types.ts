@@ -98,8 +98,8 @@ export type CommentsFile = {
   reviewedShas: string[]
 }
 
-/** Who applies a comment you send: a CLI the server runs, or your own agent over MCP. */
-export type ApplyDriver = 'cursor' | 'claude' | 'mcp'
+/** Who applies review comments: an agent CLI the server runs. */
+export type ApplyDriver = 'cursor' | 'claude'
 
 export type ReviewConfig = {
   baseBranch: string

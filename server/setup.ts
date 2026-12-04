@@ -326,11 +326,7 @@ export function formatDoctor(report: DoctorReport): string {
     if (status.hint) lines.push(`      ${status.hint}`)
   }
   const suggested = report.drivers.suggested
-  lines.push(
-    suggested === 'mcp'
-      ? 'No agent CLI is ready, so sent comments wait for your own agent over MCP.'
-      : `Without a saved choice, the server uses: ${suggested}`,
-  )
+  lines.push(`Without a saved choice, the server uses: ${suggested}`)
 
   if (report.repo) {
     lines.push('', `Repository: ${report.repo.root}`)

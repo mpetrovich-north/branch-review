@@ -34,8 +34,8 @@ export type DriverStatus = {
 export type DriversReport = {
   drivers: DriverStatus[]
   /**
-   * Driver to use when the config does not name one: the first installed CLI,
-   * or `mcp` when none is installed (so a sent comment waits instead of failing).
+   * Driver to use when the config does not name one: the first ready CLI, else
+   * the first installed CLI, else `cursor` (a run then fails with install steps).
    */
   suggested: ApplyDriver
 }
@@ -147,7 +147,7 @@ export async function detectDrivers(
   const drivers = await Promise.all(HEADLESS_DRIVERS.map((driver) => inspectDriver(driver, env)))
   const firstReady = drivers.find((status) => status.installed && status.signedIn !== false)
   const firstInstalled = drivers.find((status) => status.installed)
-  const suggested: ApplyDriver = firstReady?.driver ?? firstInstalled?.driver ?? 'mcp'
+  const suggested: ApplyDriver = firstReady?.driver ?? firstInstalled?.driver ?? 'cursor'
 
   const report = { drivers, suggested }
   if (useCache) {

@@ -1,0 +1,652 @@
+import { execFile } from 'node:child_process'
+import { access } from 'node:fs/promises'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { ulid } from 'ulid'
+import { z } from 'zod'
+import {
+  getCheckedOutBranch,
+  getRepoRoot,
+  listCommitsNotInBase,
+  resolveCommitish,
+  type CommitSummary,
+} from '../git.js'
+import { isConfigReady, mutateComments, readComments, readConfig } from '../review-store.js'
+import type { Comment, CommentsFile, MessageEdit } from '../schema.js'
+import { resolveApplyDriver } from './doctor.js'
+import { runApplyDriver } from './driver.js'
+import { questionThreadMessages } from './question-prompt.js'
+import { reanchorLineCommentsOnCommits } from './reanchor-line-comments.js'
+import { ensurePlanWorktree } from './worktree.js'
+
+const execFileAsync = promisify(execFile)
+
+export const PLAN_REPORT_BEGIN = 'BRANCH_REVIEW_REPORT_BEGIN'
+export const PLAN_REPORT_END = 'BRANCH_REVIEW_REPORT_END'
+
+const planReportSchema = z.object({
+  comments: z.array(
+    z.object({
+      id: z.string().min(1),
+      status: z.enum(['applied', 'answered', 'conflict']),
+      summary: z.string().default(''),
+      conflictsWith: z.array(z.string()).default([]),
+    }),
+  ),
+  commits: z
+    .array(
+      z.object({
+        old: z.string().min(1),
+        new: z.array(z.string().min(1)).default([]),
+      }),
+    )
+    .default([]),
+})
+
+export type PlanReport = z.infer<typeof planReportSchema>
+
+/** Raised when two or more comments cannot all be satisfied. Nothing was applied. */
+export class PlanConflictError extends Error {
+  readonly status = 409
+}
+
+/** Comments that still need work: not resolved and not being applied right now. */
+export function openCommentsToApply(comments: Comment[]): Comment[] {
+  const open = comments.filter((comment) => comment.resolved !== true && !comment.applyingAt)
+  return open.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+}
+
+function describeAnchor(comment: Comment): string {
+  if (comment.kind === 'line') {
+    const start = comment.startLine === undefined ? '' : `${comment.startLine}-`
+    return `line comment on ${comment.path}:${start}${comment.line}`
+  }
+  if (comment.kind === 'file') {
+    return `file comment on ${comment.path}`
+  }
+  return 'commit comment'
+}
+
+function commentThread(comment: Comment): string[] {
+  const lines: string[] = [comment.body]
+  for (const reply of questionThreadMessages(comment)) {
+    const label = reply.role === 'agent' ? 'Agent' : 'Reviewer'
+    lines.push(`${label}: ${reply.body}`)
+  }
+  return lines
+}
+
+export type PlanPromptInput = {
+  reviewBranch: string
+  baseBranch: string
+  commits: CommitSummary[]
+  comments: Comment[]
+  messageEdits: Record<string, MessageEdit>
+}
+
+/** Builds the one prompt that carries all open feedback to the agent. */
+export function buildPlanPrompt(input: PlanPromptInput): string {
+  const lines: string[] = [
+    'You are applying ALL open code review feedback for one git branch, in one pass.',
+    `You are in a scratch git worktree on branch "branch-review/plan". It starts at the tip of "${input.reviewBranch}".`,
+    `The base branch is "${input.baseBranch}". Only commits in ${input.baseBranch}..HEAD may change. Never commit onto the base branch.`,
+    '',
+    '--- Commits, oldest first ---',
+  ]
+  for (const commit of input.commits) {
+    lines.push(`${commit.sha} ${commit.subject}`)
+  }
+
+  lines.push('', '--- Reviewer comments ---')
+  for (const comment of input.comments) {
+    lines.push('', `[comment ${comment.id}] ${describeAnchor(comment)} on commit ${comment.commitSha}`)
+    lines.push(...commentThread(comment))
+  }
+
+  const editEntries = Object.entries(input.messageEdits)
+  if (editEntries.length > 0) {
+    lines.push('', '--- Reviewer commit message edits ---')
+    lines.push('If you rewrite one of these commits, use the new message. Otherwise leave it, the tool applies it later.')
+    for (const [sha, edit] of editEntries) {
+      const subject = edit.subject === undefined ? '' : ` subject: ${edit.subject}`
+      const body = edit.body === undefined ? '' : ` body: ${edit.body}`
+      lines.push(`commit ${sha}:${subject}${body}`)
+    }
+  }
+
+  lines.push(
+    '',
+    '--- Rules ---',
+    '1. Read all comments before you change anything. Choose the order of work that satisfies all of them.',
+    '2. You may edit files and run git (commit, rebase, reset, cherry-pick). Rebase without an interactive editor. Set GIT_SEQUENCE_EDITOR and GIT_EDITOR to scripts.',
+    '3. A comment may ask to split, combine, reorder, drop or reword commits, or to change code. Do what it asks.',
+    '4. A comment that is a question needs an answer in "summary" and no change.',
+    '5. Keep the final tree the same as before unless a comment asks for a code change.',
+    '6. Never push. Never touch other branches or remotes. Never use --no-verify. If a hook fails, fix the cause and retry.',
+    '7. If some comments cannot all be satisfied, even after you try another order, mark them "conflict", explain why in "summary", and name the other comments in "conflictsWith". Then stop. The tool throws away all your work when any comment conflicts.',
+    '8. When you finish, no rebase may be in progress, the working tree must be clean, and HEAD must be the final commit.',
+    '',
+    'End your answer with this report. Put exactly one JSON object between the markers.',
+    PLAN_REPORT_BEGIN,
+    '{"comments":[{"id":"<comment id>","status":"applied | answered | conflict","summary":"<one or two sentences>","conflictsWith":["<comment id>"]}],"commits":[{"old":"<full sha>","new":["<full sha>"]}]}',
+    PLAN_REPORT_END,
+    '',
+    'Every comment id above must appear exactly once in "comments".',
+    '"commits" lists each old commit that changed (split, combined, reordered or rewritten) with the full SHAs of the new commits that now carry its change. Leave out commits that did not change.',
+  )
+  return lines.join('\n')
+}
+
+/** Reads the JSON report between the markers in the agent output. */
+export function parsePlanReport(output: string): PlanReport {
+  const end = output.lastIndexOf(PLAN_REPORT_END)
+  const begin = end === -1 ? -1 : output.lastIndexOf(PLAN_REPORT_BEGIN, end)
+  if (begin === -1 || end === -1) {
+    throw new Error('The agent did not return a report, so nothing was applied.')
+  }
+  const raw = output.slice(begin + PLAN_REPORT_BEGIN.length, end).trim()
+  const json = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+  try {
+    return planReportSchema.parse(JSON.parse(json))
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`The agent returned a report that could not be read, so nothing was applied.\n${detail}`)
+  }
+}
+
+/** Returns the ids the report lacks, repeats, or does not know. */
+export function checkReportCoverage(
+  report: PlanReport,
+  openIds: string[],
+): { missing: string[]; repeated: string[]; unknown: string[] } {
+  const known = new Set(openIds)
+  const seen = new Set<string>()
+  const repeated: string[] = []
+  const unknown: string[] = []
+  for (const entry of report.comments) {
+    if (!known.has(entry.id)) {
+      unknown.push(entry.id)
+    } else if (seen.has(entry.id)) {
+      repeated.push(entry.id)
+    }
+    seen.add(entry.id)
+  }
+  const missing = openIds.filter((id) => !seen.has(id))
+  return { missing, repeated, unknown }
+}
+
+function shortId(id: string): string {
+  return `#${id.slice(-8)}`
+}
+
+function quote(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  const cut = flat.length > 60 ? `${flat.slice(0, 57)}...` : flat
+  return `"${cut}"`
+}
+
+/** Text for the error banner. Points at each conflicting comment. */
+export function describeConflicts(
+  conflicts: PlanReport['comments'],
+  commentsById: Map<string, Comment>,
+): string {
+  const label = (id: string): string => {
+    const comment = commentsById.get(id)
+    if (!comment) return shortId(id)
+    return `${shortId(id)} on ${comment.commitSha.slice(0, 7)} ${quote(comment.body)}`
+  }
+  const lines = [
+    `Nothing was applied. ${conflicts.length} comment(s) conflict. Open each one to read the reply:`,
+  ]
+  for (const entry of conflicts) {
+    lines.push(`- ${label(entry.id)}: ${entry.summary || 'No reason given.'}`)
+    if (entry.conflictsWith.length > 0) {
+      lines.push(`  Conflicts with: ${entry.conflictsWith.map(label).join(', ')}`)
+    }
+  }
+  return lines.join('\n')
+}
+
+function resolveSha(candidate: string, known: string[]): string | null {
+  if (known.includes(candidate)) return candidate
+  if (candidate.length < 7) return null
+  const matches = known.filter((sha) => sha.startsWith(candidate))
+  return matches.length === 1 ? matches[0]! : null
+}
+
+export type ShaMapping = {
+  /** Old commit sha to the new commit sha that carries it. */
+  map: Map<string, string>
+  /** Old commits whose change is identical after the rewrite. */
+  sameContent: Set<string>
+}
+
+/**
+ * Pairs each old commit with its new commit. Commits with the same sha or the same
+ * patch id are the same change. Commits that were split, combined or rewritten pair
+ * up through the agent report.
+ */
+export function mapOldToNewShas(input: {
+  oldShas: string[]
+  newShas: string[]
+  oldPatchIds: Map<string, string>
+  newPatchIds: Map<string, string>
+  reported: PlanReport['commits']
+}): ShaMapping {
+  const map = new Map<string, string>()
+  const sameContent = new Set<string>()
+  const usedNew = new Set<string>()
+  const newSet = new Set(input.newShas)
+
+  for (const old of input.oldShas) {
+    if (newSet.has(old)) {
+      map.set(old, old)
+      sameContent.add(old)
+      usedNew.add(old)
+    }
+  }
+
+  for (const old of input.oldShas) {
+    if (map.has(old)) continue
+    const patchId = input.oldPatchIds.get(old)
+    if (!patchId) continue
+    const hit = input.newShas.find(
+      (candidate) => !usedNew.has(candidate) && input.newPatchIds.get(candidate) === patchId,
+    )
+    if (!hit) continue
+    map.set(old, hit)
+    sameContent.add(old)
+    usedNew.add(hit)
+  }
+
+  for (const entry of input.reported) {
+    const old = resolveSha(entry.old, input.oldShas)
+    if (!old || map.has(old)) continue
+    const targets = entry.new.map((sha) => resolveSha(sha, input.newShas))
+    const target = targets.find((sha): sha is string => sha !== null)
+    if (target) {
+      map.set(old, target)
+    }
+  }
+
+  return { map, sameContent }
+}
+
+/**
+ * Moves comments, reviewed marks and message edits onto the rewritten commits.
+ * Returns how many message edits were dropped because their commit was rewritten.
+ */
+export function remapCommentsFileAfterRewrite(
+  file: CommentsFile,
+  mapping: ShaMapping,
+  oldShas: Set<string>,
+  fallbackSha: string,
+): { droppedMessageEdits: number } {
+  const { map, sameContent } = mapping
+
+  const kept: Comment[] = []
+  for (const comment of file.comments) {
+    const wasOnBranch = oldShas.has(comment.commitSha)
+    if (wasOnBranch) {
+      const unchanged = sameContent.has(comment.commitSha)
+      if (comment.resolved === true && comment.kind !== 'commit' && !unchanged) {
+        // The anchor no longer matches a rewritten commit, so drop the resolved note.
+        continue
+      }
+      comment.commitSha = map.get(comment.commitSha) ?? fallbackSha
+    }
+    if (comment.applyCommitSha && oldShas.has(comment.applyCommitSha)) {
+      const next = map.get(comment.applyCommitSha)
+      if (next) {
+        comment.applyCommitSha = next
+      } else {
+        delete comment.applyCommitSha
+      }
+    }
+    kept.push(comment)
+  }
+  file.comments = kept
+
+  const reviewed = new Set<string>()
+  for (const sha of file.reviewedShas ?? []) {
+    if (!oldShas.has(sha)) {
+      reviewed.add(sha)
+    } else if (sameContent.has(sha)) {
+      reviewed.add(map.get(sha)!)
+    }
+  }
+  file.reviewedShas = [...reviewed]
+
+  let droppedMessageEdits = 0
+  const nextEdits: Record<string, MessageEdit> = {}
+  for (const [sha, edit] of Object.entries(file.messageEdits ?? {})) {
+    if (!oldShas.has(sha)) {
+      nextEdits[sha] = edit
+    } else if (sameContent.has(sha)) {
+      nextEdits[map.get(sha)!] = edit
+    } else {
+      droppedMessageEdits += 1
+    }
+  }
+  file.messageEdits = nextEdits
+
+  return { droppedMessageEdits }
+}
+
+async function patchIdFor(cwd: string, sha: string): Promise<string | null> {
+  const { stdout: patch } = await execFileAsync('git', ['show', '--format=', '--patch', sha], {
+    cwd,
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  if (patch.trim() === '') return null
+  const running = execFileAsync('git', ['patch-id', '--stable'], { cwd })
+  running.child.stdin?.end(patch)
+  const { stdout } = await running
+  const first = stdout.trim().split(/\s+/)[0]
+  return first ? first : null
+}
+
+async function patchIdsFor(cwd: string, shas: string[]): Promise<Map<string, string>> {
+  const ids = new Map<string, string>()
+  for (const sha of shas) {
+    const id = await patchIdFor(cwd, sha)
+    if (id) ids.set(sha, id)
+  }
+  return ids
+}
+
+async function headSha(cwd: string): Promise<string> {
+  const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd })
+  return stdout.trim()
+}
+
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await access(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Fails unless the scratch worktree is finished, clean, and still built on the base branch. */
+async function assertPlanSettled(worktree: string, baseSha: string): Promise<void> {
+  for (const name of ['rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'MERGE_HEAD']) {
+    const { stdout } = await execFileAsync('git', ['rev-parse', '--git-path', name], { cwd: worktree })
+    const marker = path.resolve(worktree, stdout.trim())
+    if (await pathExists(marker)) {
+      throw new Error(`The agent left a ${name} in progress, so nothing was applied.`)
+    }
+  }
+  const { stdout: status } = await execFileAsync('git', ['status', '--porcelain'], { cwd: worktree })
+  if (status.trim() !== '') {
+    throw new Error('The agent left uncommitted changes, so nothing was applied.')
+  }
+  try {
+    await execFileAsync('git', ['merge-base', '--is-ancestor', baseSha, 'HEAD'], { cwd: worktree })
+  } catch {
+    throw new Error('The agent moved the branch off its base, so nothing was applied.')
+  }
+}
+
+function backupRefName(branch: string): string {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  return `refs/branch-review/backup/${branch}/${stamp}`
+}
+
+/**
+ * Moves the review branch from `oldTip` to `newTip`. The old tip is kept under
+ * `refs/branch-review/backup/`. Never pushes.
+ */
+async function publishRewrittenBranch(
+  root: string,
+  reviewBranch: string,
+  oldTip: string,
+  newTip: string,
+): Promise<string> {
+  const backupRef = backupRefName(reviewBranch)
+  await execFileAsync('git', ['update-ref', backupRef, oldTip], { cwd: root })
+
+  const checkedOut = await getCheckedOutBranch(root)
+  if (checkedOut === reviewBranch) {
+    const currentTip = await headSha(root)
+    if (currentTip !== oldTip) {
+      throw new Error('The review branch moved while the agent worked, so nothing was applied.')
+    }
+    const { stdout: status } = await execFileAsync('git', ['status', '--porcelain'], { cwd: root })
+    if (status.trim() !== '') {
+      throw new Error(
+        `"${reviewBranch}" is checked out in your clone and has uncommitted changes. Commit or stash them, then apply again.`,
+      )
+    }
+    await execFileAsync('git', ['reset', '--keep', newTip], { cwd: root })
+  } else {
+    try {
+      await execFileAsync('git', ['update-ref', `refs/heads/${reviewBranch}`, newTip, oldTip], {
+        cwd: root,
+      })
+    } catch {
+      throw new Error('The review branch moved while the agent worked, so nothing was applied.')
+    }
+  }
+  return backupRef
+}
+
+async function setApplying(
+  repoPath: string,
+  branch: string,
+  base: string,
+  ids: string[],
+  on: boolean,
+): Promise<void> {
+  const wanted = new Set(ids)
+  await mutateComments(repoPath, branch, base, (file) => {
+    const now = new Date().toISOString()
+    for (const comment of file.comments) {
+      if (!wanted.has(comment.id)) continue
+      if (on) {
+        comment.applyingAt = now
+        delete comment.applyError
+      } else {
+        delete comment.applyingAt
+      }
+    }
+  })
+}
+
+function agentReply(body: string) {
+  return {
+    id: ulid(),
+    role: 'agent' as const,
+    body,
+    createdAt: new Date().toISOString(),
+  }
+}
+
+async function recordConflicts(
+  repoPath: string,
+  branch: string,
+  base: string,
+  conflicts: PlanReport['comments'],
+  commentsById: Map<string, Comment>,
+): Promise<void> {
+  const byId = new Map(conflicts.map((entry) => [entry.id, entry]))
+  await mutateComments(repoPath, branch, base, (file) => {
+    for (const comment of file.comments) {
+      const entry = byId.get(comment.id)
+      if (!entry) continue
+      const others = entry.conflictsWith.map((id) => {
+        const other = commentsById.get(id)
+        return other ? `${shortId(id)} ${quote(other.body)}` : shortId(id)
+      })
+      const parts = [`Conflict: ${entry.summary || 'No reason given.'}`]
+      if (others.length > 0) {
+        parts.push(`Conflicts with: ${others.join(', ')}`)
+      }
+      parts.push('Nothing was applied. Change or remove one of the comments, then apply again.')
+      const body = parts.join('\n')
+      comment.replies = [...(comment.replies ?? []), agentReply(body)]
+      comment.applyError = body
+      delete comment.dispatched
+      delete comment.dispatchedAt
+    }
+  })
+}
+
+export type PlanResult = {
+  /** Open comments the agent handled in this run. */
+  handled: number
+  applied: number
+  answered: number
+  /** True when the review branch moved to a rewritten history. */
+  rewrote: boolean
+  /** Ref that keeps the tip from before the rewrite, or null when nothing moved. */
+  backupRef: string | null
+  droppedMessageEdits: number
+}
+
+const NOTHING_HANDLED: PlanResult = {
+  handled: 0,
+  applied: 0,
+  answered: 0,
+  rewrote: false,
+  backupRef: null,
+  droppedMessageEdits: 0,
+}
+
+/**
+ * Gathers all open comments, lets one agent run satisfy all of them on a scratch
+ * branch, and publishes the result only when no comment conflicts and the checks pass.
+ * Call it while holding the repo apply lock.
+ */
+export async function planOpenComments(
+  repoPath: string,
+  options: { env?: NodeJS.ProcessEnv } = {},
+): Promise<PlanResult> {
+  const config = await readConfig(repoPath)
+  if (!isConfigReady(config)) {
+    return NOTHING_HANDLED
+  }
+  const reviewBranch = config.reviewBranch!
+  const baseBranch = config.baseBranch
+  const root = await getRepoRoot(repoPath)
+
+  const before = await readComments(repoPath, reviewBranch, baseBranch)
+  const open = openCommentsToApply(before.comments)
+  if (open.length === 0) {
+    return NOTHING_HANDLED
+  }
+
+  const openIds = open.map((comment) => comment.id)
+  const commentsById = new Map(open.map((comment) => [comment.id, comment]))
+  const oldTip = await resolveCommitish(root, reviewBranch)
+  const baseSha = await resolveCommitish(root, baseBranch)
+  const commitsBefore = await listCommitsNotInBase(root, baseBranch, reviewBranch)
+  const driver = await resolveApplyDriver(config.autoApplyDriver)
+
+  await setApplying(repoPath, reviewBranch, baseBranch, openIds, true)
+  try {
+    const worktree = await ensurePlanWorktree(root, reviewBranch)
+    const prompt = buildPlanPrompt({
+      reviewBranch,
+      baseBranch,
+      commits: commitsBefore,
+      comments: open,
+      messageEdits: before.messageEdits ?? {},
+    })
+    const output = await runApplyDriver(driver, worktree, prompt, 'history', options.env)
+    const report = parsePlanReport(output)
+
+    const coverage = checkReportCoverage(report, openIds)
+    if (coverage.missing.length + coverage.repeated.length + coverage.unknown.length > 0) {
+      const parts = [
+        coverage.missing.length > 0 ? `missing: ${coverage.missing.map(shortId).join(', ')}` : '',
+        coverage.repeated.length > 0 ? `repeated: ${coverage.repeated.map(shortId).join(', ')}` : '',
+        coverage.unknown.length > 0 ? `unknown: ${coverage.unknown.join(', ')}` : '',
+      ].filter(Boolean)
+      throw new Error(`The agent report does not match the open comments (${parts.join('; ')}). Nothing was applied.`)
+    }
+
+    const conflicts = report.comments.filter((entry) => entry.status === 'conflict')
+    if (conflicts.length > 0) {
+      await recordConflicts(repoPath, reviewBranch, baseBranch, conflicts, commentsById)
+      throw new PlanConflictError(describeConflicts(conflicts, commentsById))
+    }
+
+    await assertPlanSettled(worktree, baseSha)
+    const newTip = await headSha(worktree)
+    const rewrote = newTip !== oldTip
+    const appliedCount = report.comments.filter((entry) => entry.status === 'applied').length
+    const answeredCount = report.comments.length - appliedCount
+    if (appliedCount > 0 && !rewrote) {
+      throw new Error('The agent said it applied comments but changed nothing, so nothing was applied.')
+    }
+
+    let mapping: ShaMapping | null = null
+    let backupRef: string | null = null
+    if (rewrote) {
+      const commitsAfter = await listCommitsNotInBase(root, baseBranch, newTip)
+      const oldShas = commitsBefore.map((commit) => commit.sha)
+      const newShas = commitsAfter.map((commit) => commit.sha)
+      const oldPatchIds = await patchIdsFor(root, oldShas)
+      const newPatchIds = await patchIdsFor(root, newShas)
+      mapping = mapOldToNewShas({
+        oldShas,
+        newShas,
+        oldPatchIds,
+        newPatchIds,
+        reported: report.commits,
+      })
+      backupRef = await publishRewrittenBranch(root, reviewBranch, oldTip, newTip)
+    }
+
+    const oldShaSet = new Set(commitsBefore.map((commit) => commit.sha))
+    const summaryById = new Map(report.comments.map((entry) => [entry.id, entry.summary]))
+    let droppedMessageEdits = 0
+    await mutateComments(repoPath, reviewBranch, baseBranch, (file) => {
+      const now = new Date().toISOString()
+      for (const comment of file.comments) {
+        if (!summaryById.has(comment.id)) continue
+        const summary = summaryById.get(comment.id) ?? ''
+        if (summary.trim() !== '') {
+          comment.replies = [...(comment.replies ?? []), agentReply(summary.trim())]
+        }
+        comment.resolved = true
+        comment.resolvedAt = now
+        delete comment.applyingAt
+        delete comment.applyError
+        delete comment.dispatched
+        delete comment.dispatchedAt
+      }
+      if (mapping) {
+        const result = remapCommentsFileAfterRewrite(file, mapping, oldShaSet, newTip)
+        droppedMessageEdits = result.droppedMessageEdits
+      }
+    })
+
+    if (mapping) {
+      const changedShas = new Set<string>()
+      for (const [old, next] of mapping.map) {
+        if (old !== next) changedShas.add(next)
+      }
+      const current = await readComments(repoPath, reviewBranch, baseBranch)
+      const patches = await reanchorLineCommentsOnCommits(root, changedShas, current.comments)
+      if (patches.size > 0) {
+        await mutateComments(repoPath, reviewBranch, baseBranch, (file) => {
+          file.comments = file.comments.map((comment) => patches.get(comment.id) ?? comment)
+        })
+      }
+    }
+
+    return {
+      handled: report.comments.length,
+      applied: appliedCount,
+      answered: answeredCount,
+      rewrote,
+      backupRef,
+      droppedMessageEdits,
+    }
+  } finally {
+    await setApplying(repoPath, reviewBranch, baseBranch, openIds, false).catch(() => {})
+  }
+}

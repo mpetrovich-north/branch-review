@@ -2,7 +2,7 @@
 
 Local GitHub-style UI to review commits on a branch one at a time and leave comments on a commit, a file, a diff line, or a contiguous line range. Comments are stored as JSON under `.branch-review/` in the target repository.
 
-Comments can be applied by an agent. Pick **Cursor Agent** or **Claude Code** and the server runs that CLI for you, or pick **My own agent** and your open Cursor or Claude session does the work through a bundled MCP server. See [Set up an agent](#set-up-an-agent) and [docs/AUTO_APPLY.md](docs/AUTO_APPLY.md).
+Comments can be applied by an agent. Pick **Cursor Agent** or **Claude Code** and the server runs that CLI for you. See [Set up an agent](#set-up-an-agent) and [docs/AUTO_APPLY.md](docs/AUTO_APPLY.md).
 
 <img width="1624" height="1061" alt="Screenshot 2026-09-18 at 12 40 47" src="https://github.com/user-attachments/assets/72bcc9a5-011e-4a52-83a9-6f155a88a0ec" />
 
@@ -51,10 +51,9 @@ You can review without any agent. To have an agent apply comments, do this once 
 ```bash
 npm link   # once, inside this checkout, so `branch-review` is on your PATH
 branch-review doctor /path/to/your/repo   # what is installed, signed in, and recommended
-branch-review init /path/to/your/repo     # write the MCP config and agent instructions
 ```
 
-Without `npm link`, run `node /absolute/path/to/branch-review/bin/branch-review.js doctor` (and `init`) instead.
+Without `npm link`, run `node /absolute/path/to/branch-review/bin/branch-review.js doctor` instead.
 
 Then choose **Apply with** in the sidebar:
 
@@ -62,9 +61,8 @@ Then choose **Apply with** in the sidebar:
 | --- | --- | --- |
 | Cursor Agent | The server runs `cursor-agent` in an isolated worktree | Cursor CLI, signed in (`agent login`) |
 | Claude Code | The server runs `claude -p` in an isolated worktree | Claude Code CLI, signed in (`claude`) |
-| My own agent (MCP) | Your open Cursor or Claude session | `init`, then `/apply-branch-review` (Claude) or "apply branch review comments" (Cursor) |
 
-If you choose nothing, the app uses the first agent that is ready. The full guide, the flags, the checkbox, `init` output, a custom command hook, and troubleshooting are in [docs/AUTO_APPLY.md](docs/AUTO_APPLY.md).
+If you choose nothing, the app uses the first agent that is ready. The full guide, the flags, the checkbox, a custom command hook, and troubleshooting are in [docs/AUTO_APPLY.md](docs/AUTO_APPLY.md).
 
 ## Handing comments to an agent
 
@@ -78,9 +76,9 @@ Send comments with the sparkle, at whichever scope suits you:
 
 The bulk actions show a count and disappear once there is nothing left to send.
 
-With **Cursor Agent** or **Claude Code**, the server applies each sent comment. A fix is committed as `fix(review): ...` and cherry-picked onto the review branch. A question gets an agent reply in the thread.
+The server applies each sent comment. A fix is committed as `fix(review): ...` and cherry-picked onto the review branch. A question gets an agent reply in the thread. The sparkle and auto-apply only add commits.
 
-With **My own agent (MCP)**, the server does nothing and your agent applies the comment through the MCP tools: `watch_comments` / `poll_comments`, `get_comment`, `resolve_comment`. `branch-review init` wires this for both Cursor (`.cursor/mcp.json` and a rule) and Claude Code (`.mcp.json` and a slash command). Manual setup and the full tool reference: [docs/MCP.md](docs/MCP.md).
+**Apply review fixes** (in the sidebar) is the one action that rewrites history. It gives all open comments to the agent in one run, so a commit-level comment can ask to split, combine or reorder commits. If comments conflict, nothing is applied and each conflicting comment gets a reply. Then it folds `fix(review):` commits and writes commit message edits. The old tip is saved under `refs/branch-review/backup/`.
 
 The server only accepts requests from `localhost`. You cannot open the UI from another machine.
 

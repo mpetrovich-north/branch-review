@@ -23,7 +23,7 @@ Auto-apply fields, all optional:
 | Field | Values | Meaning |
 | --- | --- | --- |
 | `autoApply` | `true` / `false` | When `true`, a new comment is sent by itself after `autoApplyDelaySeconds`. It does not gate comments you send with the sparkle. |
-| `autoApplyDriver` | `cursor`, `claude`, `mcp` | Which agent applies sent comments. `mcp` means the server does nothing and your own agent polls. When absent, the server uses the first ready CLI, or `mcp` if none is ready. |
+| `autoApplyDriver` | `cursor`, `claude` | Which agent applies comments. When absent, the server uses the first ready CLI. An older value `mcp` is read as absent. |
 | `autoApplyDelaySeconds` | `0` to `300` | Countdown before an auto-sent comment is applied. |
 
 See [AUTO_APPLY.md](AUTO_APPLY.md).

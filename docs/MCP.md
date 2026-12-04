@@ -17,7 +17,7 @@ node /absolute/path/to/branch-review/bin/branch-review.js init
 
 This writes the Cursor and Claude Code config, the Cursor rule, and the `/apply-branch-review` slash command, and keeps the machine-specific files out of git. It is safe to repeat. Details: [AUTO_APPLY.md](AUTO_APPLY.md#what-init-writes). The sections below show the same setup by hand.
 
-In the app, set **Apply with** to **My own agent (MCP)**. With a CLI choice (Cursor Agent or Claude Code), the server applies sent comments itself, so do not also run an MCP loop.
+The app applies comments with Cursor Agent or Claude Code (**Apply with**). The MCP server is an extra way for your own agent to read and resolve comments. Do not run an MCP loop at the same time as a sent comment is being applied, or two agents may change the same comment.
 
 ## Connect it to Claude Code
 

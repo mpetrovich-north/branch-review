@@ -335,6 +335,11 @@ export function setReviewed(sha: string, reviewed: boolean) {
 export type ApplyReviewFixesResult = {
   folded: number
   messagesApplied: number
+  commentsApplied: number
+  commentsAnswered: number
+  historyRewritten: boolean
+  backupRef: string | null
+  messageEditsDropped: number
   headSha: string
 }
 

@@ -1,4 +1,4 @@
-import { access } from 'node:fs/promises'
+import { access, rm } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -8,6 +8,8 @@ const execFileAsync = promisify(execFile)
 
 const WORKTREE_DIR = 'auto-apply'
 const REVIEW_PUBLISH_DIR = 'review-publish'
+const PLAN_WORKTREE_DIR = 'plan'
+const PLAN_BRANCH = 'branch-review/plan'
 
 /** Path where the agent edits without touching the user's main checkout. */
 export function applyWorktreePath(repoPath: string): string {
@@ -185,4 +187,50 @@ export async function cherryPickOntoReviewBranch(
 
   const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd })
   return stdout.trim()
+}
+/** Path of the scratch worktree where Apply review fixes may rewrite history. */
+export function planWorktreePath(repoPath: string): string {
+  return path.join(repoPath, '.branch-review', 'worktrees', PLAN_WORKTREE_DIR)
+}
+
+/**
+ * Gives Apply review fixes a clean scratch worktree on `branch-review/plan`, reset to
+ * the tip of `reviewBranch`. The agent may rewrite history here. The review branch
+ * does not move until the server checks the result and publishes it.
+ */
+export async function ensurePlanWorktree(repoPath: string, reviewBranch: string): Promise<string> {
+  const root = await getRepoRoot(repoPath)
+  const worktreePath = planWorktreePath(root)
+
+  let exists = false
+  try {
+    await access(worktreePath)
+    exists = true
+  } catch {
+    exists = false
+  }
+
+  if (exists && (await worktreeRegistered(root, worktreePath))) {
+    for (const abort of [
+      ['rebase', '--abort'],
+      ['cherry-pick', '--abort'],
+      ['merge', '--abort'],
+    ]) {
+      await execFileAsync('git', abort, { cwd: worktreePath }).catch(() => {})
+    }
+    await execFileAsync('git', ['reset', '--hard'], { cwd: worktreePath })
+    await execFileAsync('git', ['clean', '-fd'], { cwd: worktreePath })
+    await execFileAsync('git', ['checkout', '-B', PLAN_BRANCH, reviewBranch], { cwd: worktreePath })
+    await execFileAsync('git', ['reset', '--hard', reviewBranch], { cwd: worktreePath })
+    return worktreePath
+  }
+
+  if (exists) {
+    await rm(worktreePath, { recursive: true, force: true })
+  }
+  await execFileAsync('git', ['worktree', 'prune'], { cwd: root })
+  await execFileAsync('git', ['worktree', 'add', '-B', PLAN_BRANCH, worktreePath, reviewBranch], {
+    cwd: root,
+  })
+  return worktreePath
 }

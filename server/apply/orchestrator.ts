@@ -15,6 +15,7 @@ import { classifyCommentIntentForApply } from './classify.js'
 import {
   buildFixPrompt,
   buildQuestionPrompt,
+  HISTORY_REWRITE_MARKER,
   latestReviewerInstruction,
 } from './question-prompt.js'
 import { resolveApplyDriver } from './doctor.js'
@@ -150,6 +151,14 @@ async function commitStaged(worktree: string, comment: Comment): Promise<string 
   return null
 }
 
+/** Raised when the agent breaks the rule that the sparkle and auto-apply only add commits. */
+class AdditiveOnlyError extends Error {}
+
+async function worktreeHeadSha(worktree: string): Promise<string> {
+  const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: worktree })
+  return stdout.trim()
+}
+
 async function runOneApply(
   repoPath: string,
   commentId: string,
@@ -220,12 +229,26 @@ async function runOneApply(
         ? '(Diff unavailable — follow the comment text.)'
         : ctx.hunk.map((line) => line.content).join('\n')
 
+    const startSha = await worktreeHeadSha(worktree)
     if (!resumeDirtyWorktree) {
-      await runApplyDriver(
+      const agentOutput = await runApplyDriver(
         driver,
         worktree,
         buildFixPrompt(contextText, comment, targetPath(comment)),
         'edit',
+      )
+      if (agentOutput.includes(HISTORY_REWRITE_MARKER)) {
+        throw new AdditiveOnlyError(
+          'This comment needs a history rewrite (split, combine or reorder commits). ' +
+            'The sparkle and auto-apply only add new commits. Use "Apply review fixes" for this comment.',
+        )
+      }
+    }
+    const endSha = await worktreeHeadSha(worktree)
+    if (endSha !== startSha) {
+      throw new AdditiveOnlyError(
+        'The agent changed git history. The sparkle and auto-apply only add new commits, so the change was discarded. ' +
+          'Use "Apply review fixes" for comments that need a history rewrite.',
       )
     }
     const worktreeCommitSha = await commitStaged(worktree, comment)
@@ -267,6 +290,10 @@ async function runOneApply(
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    if (error instanceof AdditiveOnlyError) {
+      // Drop any edits or commits the agent made, so they cannot leak into the next comment.
+      await syncApplyWorktreeToReviewBranch(worktree, branch).catch(() => {})
+    }
     await mutateComments(repoPath, branch, base, (file) => {
       const index = file.comments.findIndex((c) => c.id === commentId)
       if (index === -1) {
@@ -305,12 +332,7 @@ async function tickRepo(repoPath: string): Promise<void> {
       return
     }
 
-    // `mcp` means the reviewer's own agent picks the comment up. Leave it alone.
     const driver = await resolveApplyDriver(config.autoApplyDriver)
-    if (driver === 'mcp') {
-      return
-    }
-
     await runOneApply(repoPath, next.id, driver)
   } finally {
     inFlight.delete(repoPath)
@@ -322,6 +344,29 @@ async function tickAll(): Promise<void> {
     await tickRepo(repoPath).catch((error) => {
       console.error('auto-apply tick failed', repoPath, error)
     })
+  }
+}
+
+const IDLE_POLL_MS = 500
+const IDLE_WAIT_LIMIT_MS = 15 * 60 * 1_000
+
+/**
+ * Runs `work` while no auto-apply tick runs for this repo, and blocks new ticks.
+ * Apply review fixes uses it so two agents never edit the same branch at once.
+ */
+export async function withRepoApplyLock<T>(repoPath: string, work: () => Promise<T>): Promise<T> {
+  const startedAt = Date.now()
+  while (inFlight.has(repoPath)) {
+    if (Date.now() - startedAt > IDLE_WAIT_LIMIT_MS) {
+      throw new Error('Timed out waiting for the running apply to finish.')
+    }
+    await new Promise((resolve) => setTimeout(resolve, IDLE_POLL_MS))
+  }
+  inFlight.add(repoPath)
+  try {
+    return await work()
+  } finally {
+    inFlight.delete(repoPath)
   }
 }
 

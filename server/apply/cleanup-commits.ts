@@ -16,7 +16,9 @@ import {
   readConfig,
   writeConfig,
 } from '../review-store.js'
-import type { Comment, CommentsFile, MessageEdit } from '../schema.js'
+import type { Comment, CommentsFile, MessageEdit, ReviewConfig } from '../schema.js'
+import { withRepoApplyLock } from './orchestrator.js'
+import { planOpenComments } from './planner.js'
 import { reanchorLineCommentsOnCommits } from './reanchor-line-comments.js'
 import {
   publishDetachedBranchRef,
@@ -313,14 +315,47 @@ async function runInteractiveRebase(
 }
 
 export type ApplyReviewFixesResult = {
+  /** `fix(review):` commits folded into their target commits. */
   folded: number
   messagesApplied: number
+  /** Open comments the agent applied (code change or history rewrite). */
+  commentsApplied: number
+  /** Open comments the agent answered without a change. */
+  commentsAnswered: number
+  /** True when the agent rewrote history (split, combine, reorder). */
+  historyRewritten: boolean
+  /** Ref that keeps the branch tip from before the agent rewrite, or null. */
+  backupRef: string | null
+  /** Message edits dropped because the agent rewrote their commit. */
+  messageEditsDropped: number
   headSha: string
 }
 
 export type CleanupCommitsResult = ApplyReviewFixesResult
 
-export async function applyReviewFixes(repoPath: string): Promise<ApplyReviewFixesResult> {
+export type ApplyReviewFixesOptions = {
+  /** Environment for the agent process. Tests pass a fake agent command here. */
+  env?: NodeJS.ProcessEnv
+}
+
+/**
+ * The only operation that may rewrite history. It does three things in order:
+ * 1. One agent run applies all open comments on a scratch branch. The review
+ *    branch moves only when no comment conflicts and the checks pass.
+ * 2. Each `fix(review):` commit folds into its target commit.
+ * 3. Saved commit message edits are written.
+ */
+export async function applyReviewFixes(
+  repoPath: string,
+  options: ApplyReviewFixesOptions = {},
+): Promise<ApplyReviewFixesResult> {
+  return withRepoApplyLock(repoPath, () => applyReviewFixesLocked(repoPath, options))
+}
+
+async function applyReviewFixesLocked(
+  repoPath: string,
+  options: ApplyReviewFixesOptions,
+): Promise<ApplyReviewFixesResult> {
   const config = await readConfig(repoPath)
   if (!isConfigReady(config)) {
     throw Object.assign(new Error('Select a review branch and base branch first.'), { status: 400 })
@@ -329,6 +364,15 @@ export async function applyReviewFixes(repoPath: string): Promise<ApplyReviewFix
   const reviewBranch = config.reviewBranch!
   const baseBranch = config.baseBranch
   const root = await getRepoRoot(repoPath)
+
+  const plan = await planOpenComments(repoPath, { env: options.env })
+  const planFields = {
+    commentsApplied: plan.applied,
+    commentsAnswered: plan.answered,
+    historyRewritten: plan.rewrote,
+    backupRef: plan.backupRef,
+    messageEditsDropped: plan.droppedMessageEdits,
+  }
 
   const [commits, commentsFile] = await Promise.all([
     listCommitsNotInBase(root, baseBranch, reviewBranch),
@@ -342,10 +386,17 @@ export async function applyReviewFixes(repoPath: string): Promise<ApplyReviewFix
 
   const fixCommits = commits.filter(isReviewFixCommit)
   if (fixCommits.length === 0 && messageEditShas.length === 0) {
-    throw Object.assign(
-      new Error('No "fix(review):" commits or commit message edits to apply on this branch.'),
-      { status: 400 },
-    )
+    if (plan.handled === 0) {
+      throw Object.assign(
+        new Error(
+          'Nothing to apply. There are no open comments, no "fix(review):" commits, and no commit message edits.',
+        ),
+        { status: 400 },
+      )
+    }
+    await stampReviewTips(repoPath, config)
+    const tip = await resolveCommitish(root, reviewBranch)
+    return { folded: 0, messagesApplied: 0, ...planFields, headSha: tip }
   }
 
   const fixCommitShas = new Set(fixCommits.map((c) => c.sha))
@@ -406,21 +457,28 @@ export async function applyReviewFixes(repoPath: string): Promise<ApplyReviewFix
     }
   }
 
-  // Stamp post-rewrite tip SHAs so the next /api/commits read does not rely on
-  // sanitize alone (and so a brief sanitize race cannot clear a ready config).
-  await writeConfig(repoPath, {
-    baseBranch,
-    reviewBranch,
-    autoApply: config.autoApply,
-    autoApplyDriver: config.autoApplyDriver,
-    autoApplyDelaySeconds: config.autoApplyDelaySeconds,
-  })
+  await stampReviewTips(repoPath, config)
 
   return {
     folded: fixCommits.length,
     messagesApplied: rewordMessages.length,
+    ...planFields,
     headSha,
   }
+}
+
+/**
+ * Stamps post-rewrite tip SHAs so the next /api/commits read does not rely on
+ * sanitize alone (and so a brief sanitize race cannot clear a ready config).
+ */
+async function stampReviewTips(repoPath: string, config: ReviewConfig): Promise<void> {
+  await writeConfig(repoPath, {
+    baseBranch: config.baseBranch,
+    reviewBranch: config.reviewBranch,
+    autoApply: config.autoApply,
+    autoApplyDriver: config.autoApplyDriver,
+    autoApplyDelaySeconds: config.autoApplyDelaySeconds,
+  })
 }
 
 /** @deprecated Use applyReviewFixes */

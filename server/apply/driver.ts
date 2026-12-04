@@ -6,27 +6,28 @@ import { promisify } from 'node:util'
 const execFileAsync = promisify(execFile)
 
 /**
- * Who applies a comment you send with the sparkle.
+ * Who applies review comments.
  *
  * - `cursor`: the server runs the Cursor Agent CLI in an isolated worktree.
  * - `claude`: the server runs the Claude Code CLI in an isolated worktree.
- * - `mcp`: the server does nothing. Your own agent session picks the comment up
- *   through the MCP server.
  */
-export type ApplyDriver = 'cursor' | 'claude' | 'mcp'
+export type ApplyDriver = 'cursor' | 'claude'
 
-/** Drivers the server can run itself. */
-export type HeadlessDriver = Exclude<ApplyDriver, 'mcp'>
+/** Kept as an alias. Every driver is one the server runs itself. */
+export type HeadlessDriver = ApplyDriver
 
-/** `edit` may change files. `ask` must stay read-only (used for questions). */
-export type ApplyMode = 'edit' | 'ask'
+/**
+ * `edit` may change files but must not touch git history (used by the sparkle
+ * and auto-apply). `ask` must stay read-only (used for questions). `history`
+ * may also run git commands that rewrite history (used only by Apply review fixes).
+ */
+export type ApplyMode = 'edit' | 'ask' | 'history'
 
 export const HEADLESS_DRIVERS: readonly HeadlessDriver[] = ['cursor', 'claude']
 
 export const DRIVER_LABELS: Record<ApplyDriver, string> = {
   cursor: 'Cursor Agent',
   claude: 'Claude Code',
-  mcp: 'My own agent (MCP)',
 }
 
 /** How to install and sign in, shown wherever a driver is missing. */
@@ -49,6 +50,16 @@ export const DRIVER_COMMANDS: Record<HeadlessDriver, readonly string[]> = {
 }
 
 const RUN_TIMEOUT_MS = 600_000
+/** Apply review fixes may rebase many commits, so it gets more time. */
+const HISTORY_TIMEOUT_MS = 1_800_000
+
+function timeoutFor(mode: ApplyMode): number {
+  return mode === 'history' ? HISTORY_TIMEOUT_MS : RUN_TIMEOUT_MS
+}
+
+/** Claude Code tools for `history` mode: file edits plus git, nothing else that runs code. */
+const CLAUDE_HISTORY_TOOLS = 'Bash(git:*),Read,Edit,Write,Glob,Grep'
+
 const MAX_BUFFER = 16 * 1024 * 1024
 
 export type DriverInvocation = {
@@ -69,16 +80,22 @@ export function buildDriverInvocation(
   if (driver === 'claude') {
     // Without a permission mode, `claude -p` cannot write files. `acceptEdits`
     // allows file edits only. Shell commands stay blocked. `ask` keeps the
-    // default mode, which allows reads and denies writes.
-    const args = ['-p', prompt, '--output-format', 'text']
-    if (mode === 'edit') {
+    // default mode, which allows reads and denies writes. `history` also allows
+    // git commands, so the agent can rebase and commit.
+    const args: string[] = []
+    if (mode === 'history') {
+      // Placed before `-p` because the option takes a list and would swallow the prompt.
+      args.push(`--allowedTools=${CLAUDE_HISTORY_TOOLS}`)
+    }
+    args.push('-p', prompt, '--output-format', 'text')
+    if (mode === 'edit' || mode === 'history') {
       args.push('--permission-mode', 'acceptEdits')
     }
     return { args }
   }
 
   const args = ['-p', '--trust']
-  if (mode === 'edit') {
+  if (mode === 'edit' || mode === 'history') {
     args.push('--force')
   } else {
     args.push('--mode', 'ask')
@@ -138,12 +155,12 @@ type ExecFailure = {
   signal?: string | null
 }
 
-function describeFailure(driver: HeadlessDriver, error: unknown): Error {
+function describeFailure(driver: HeadlessDriver, error: unknown, mode: ApplyMode): Error {
   const failure = (error ?? {}) as ExecFailure
   const label = DRIVER_LABELS[driver]
   if (failure.killed === true) {
     return new Error(
-      `${label} did not finish within ${RUN_TIMEOUT_MS / 60_000} minutes and was stopped. Take the comment back and try a smaller request.`,
+      `${label} did not finish within ${timeoutFor(mode) / 60_000} minutes and was stopped. Try a smaller request.`,
     )
   }
   const detail = (failure.stderr?.trim() || failure.stdout?.trim() || failure.message || '').trim()
@@ -173,7 +190,7 @@ async function runOverride(
   const running = execFileAsync('/bin/sh', ['-c', command], {
     cwd,
     maxBuffer: MAX_BUFFER,
-    timeout: RUN_TIMEOUT_MS,
+    timeout: timeoutFor(mode),
     env: {
       ...env,
       BRANCH_REVIEW_PROMPT: prompt,
@@ -189,8 +206,8 @@ async function runOverride(
  * Runs a headless agent in `cwd` with the given prompt.
  *
  * Set `BRANCH_REVIEW_APPLY_CMD` to use another agent. That command receives the
- * prompt on stdin and in `BRANCH_REVIEW_PROMPT`. `BRANCH_REVIEW_MODE` is `edit`
- * or `ask`.
+ * prompt on stdin and in `BRANCH_REVIEW_PROMPT`. `BRANCH_REVIEW_MODE` is `edit`,
+ * `ask` or `history`.
  *
  * `env` is the full environment for the child process. Tests pass a fake `PATH`.
  */
@@ -213,7 +230,7 @@ export async function runApplyDriver(
       const { stdout } = await execFileAsync(command, args, {
         cwd,
         maxBuffer: MAX_BUFFER,
-        timeout: RUN_TIMEOUT_MS,
+        timeout: timeoutFor(mode),
         env,
       })
       return stdout
@@ -223,7 +240,7 @@ export async function runApplyDriver(
       if (isMissingExecutable(error)) {
         continue
       }
-      throw describeFailure(driver, error)
+      throw describeFailure(driver, error, mode)
     }
   }
 

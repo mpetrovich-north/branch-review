@@ -113,7 +113,7 @@ export const setReviewedSchema = z.object({
 
 const autoApplyConfigFields = {
   autoApply: z.boolean().optional(),
-  autoApplyDriver: z.enum(['cursor', 'claude', 'mcp']).optional(),
+  autoApplyDriver: z.enum(['cursor', 'claude']).optional(),
   autoApplyDelaySeconds: z.number().int().min(0).max(300).optional(),
 }
 
@@ -136,6 +136,8 @@ export const storedConfigSchema = z.object({
   baseBranch: z.string().min(1),
   reviewBranch: z.string().min(1).optional(),
   ...autoApplyConfigFields,
+  // Older configs may hold `mcp`, a driver that no longer exists. Treat it as unset.
+  autoApplyDriver: z.enum(['cursor', 'claude']).optional().catch(undefined),
   ...tipShaFields,
 })
 

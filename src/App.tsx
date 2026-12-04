@@ -45,10 +45,7 @@ import { parseViewUrl, replaceViewUrl } from './viewUrl'
 import './App.css'
 
 /** One line under the "Apply with" picker, or null when nothing needs fixing. */
-function applyDriverHint(driver: ApplyDriver, status: DriverStatus | undefined): string | null {
-  if (driver === 'mcp') {
-    return 'Sent comments wait for your own agent to pick them up over MCP. See the README to connect it.'
-  }
+function applyDriverHint(status: DriverStatus | undefined): string | null {
   if (!status) {
     return null
   }
@@ -613,9 +610,9 @@ export default function App() {
   const ready = configIsReady(meta?.config ?? null)
   const autoApplyEnabled = meta?.config?.autoApply === true
   const chosenDriver: ApplyDriver =
-    meta?.config?.autoApplyDriver ?? applyDrivers?.suggested ?? 'mcp'
+    meta?.config?.autoApplyDriver ?? applyDrivers?.suggested ?? 'cursor'
   const chosenDriverStatus = applyDrivers?.drivers.find((status) => status.driver === chosenDriver)
-  const driverHint = applyDriverHint(chosenDriver, chosenDriverStatus)
+  const driverHint = applyDriverHint(chosenDriverStatus)
 
   useEffect(() => {
     fetchApplyDrivers()
@@ -801,7 +798,7 @@ export default function App() {
       return
     }
     const confirmed = window.confirm(
-      'This will move each "fix(review):" commit into the commit it applies to, apply any edited commit messages, and will rewrite the review branch. Are you sure you want to do this?',
+      'This will give every open comment to the apply agent in one run. The agent may split, combine or reorder commits to satisfy all of them. If two comments conflict, nothing is applied. Then it moves each "fix(review):" commit into the commit it applies to, applies edited commit messages, and rewrites the review branch. The old tip is saved under refs/branch-review/backup. This can take several minutes. Are you sure you want to do this?',
     )
     if (!confirmed) {
       return
@@ -809,10 +806,15 @@ export default function App() {
     setApplyingReviewFixes(true)
     setError(null)
 
+    let messageEditsDropped = 0
     try {
-      await applyReviewFixes()
+      const result = await applyReviewFixes()
+      messageEditsDropped = result.messageEditsDropped
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to apply review fixes')
+      const message = e instanceof Error ? e.message : 'Failed to apply review fixes'
+      // The agent may have added fix commits or marked comments as failed before the error.
+      await loadReviewData().catch(() => {})
+      setError(message)
       setApplyingReviewFixes(false)
       return
     }
@@ -835,6 +837,11 @@ export default function App() {
         setMeta(await fetchMeta())
       }
       await loadReviewData()
+      if (messageEditsDropped > 0) {
+        setError(
+          `${messageEditsDropped} commit message edit(s) were dropped, because the agent rewrote those commits. Check the new messages and edit them again if needed.`,
+        )
+      }
     } catch (e) {
       const detail = e instanceof Error ? e.message : 'Unknown error'
       setError(`Review fixes applied, but the view failed to refresh: ${detail}`)
@@ -960,7 +967,6 @@ export default function App() {
               </option>
             )
           })}
-          <option value="mcp">My own agent (MCP)</option>
         </select>
         {driverHint ? <p className="apply-driver-hint">{driverHint}</p> : null}
       </div>
@@ -968,7 +974,7 @@ export default function App() {
         type="button"
         className="btn ghost apply-review-fixes-button"
         title={
-          'Fold each "fix(review):" commit into its target commit, apply edited commit subjects and bodies, and rewrite the review branch.'
+          'Give every open comment to the apply agent (it may split, combine or reorder commits), fold each "fix(review):" commit into its target commit, apply edited commit subjects and bodies, and rewrite the review branch.'
         }
         disabled={!ready || applyingReviewFixes}
         onClick={() => void runApplyReviewFixes()}

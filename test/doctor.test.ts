@@ -17,14 +17,14 @@ esac`
 const CLAUDE = 'echo "1.2.3 (Claude Code)"'
 
 describe('detectDrivers', () => {
-  test('when no cli is installed then both are missing and mcp is suggested', async () => {
+  test('when no cli is installed then both are missing and cursor is suggested', async () => {
     const bin = await createFakeBin({})
     try {
       const env = agentEnv({ PATH: bin.dir }, [])
       const report = await detectDrivers({ env })
       const installed = report.drivers.map((status) => status.installed)
       assert.deepEqual(installed, [false, false])
-      assert.equal(report.suggested, 'mcp')
+      assert.equal(report.suggested, 'cursor')
     } finally {
       await bin.cleanup()
     }

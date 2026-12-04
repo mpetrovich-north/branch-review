@@ -29,7 +29,7 @@ export type StoredConfig = {
   baseBranch: string
   reviewBranch?: string
   autoApply?: boolean
-  autoApplyDriver?: 'cursor' | 'claude' | 'mcp'
+  autoApplyDriver?: 'cursor' | 'claude'
   autoApplyDelaySeconds?: number
   reviewTipSha?: string
   baseTipSha?: string

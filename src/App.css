@@ -2690,6 +2690,8 @@ pre,
   padding: 0.65rem 1.25rem;
   background: var(--error-banner-bg);
   border-bottom: 1px solid var(--error-banner-border);
+  /* Conflict errors list one comment per line. */
+  white-space: pre-wrap;
 }
 
 @media (max-width: 900px) {

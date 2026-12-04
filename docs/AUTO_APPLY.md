@@ -2,15 +2,14 @@
 
 Auto-apply lets branch-review change your code for you. You click the sparkle on a comment. An agent reads the comment, edits the code, and the comment resolves.
 
-Three agents can do this work. You choose one in the sidebar, under **Apply with**.
+Two agents can do this work. You choose one in the sidebar, under **Apply with**.
 
 | Apply with | Who runs the agent | Best for |
 | --- | --- | --- |
 | Cursor Agent | The branch-review server runs `cursor-agent` | Cursor users who want it hands-off |
 | Claude Code | The branch-review server runs `claude -p` | Claude users who want it hands-off |
-| My own agent (MCP) | Your open Cursor or Claude session | People who want to watch the agent work |
 
-## Set up in three steps
+## Set up in two steps
 
 Run `npm link` once inside the branch-review checkout so `branch-review` is on your `PATH`. Or use `node /absolute/path/to/branch-review/bin/branch-review.js` in place of `branch-review` below.
 
@@ -22,22 +21,14 @@ Run `npm link` once inside the branch-review checkout so `branch-review` is on y
 
    The report shows what is installed, what is signed in, and which agent to pick.
 
-2. Install and sign in to one agent CLI (skip this step for "My own agent"):
+2. Install and sign in to one agent CLI:
 
    | Agent | Install | Sign in |
    | --- | --- | --- |
    | Cursor | `curl https://cursor.com/install -fsS \| bash` | `agent login` |
    | Claude | `npm install -g @anthropic-ai/claude-code` | `claude` (follow the prompt) |
 
-3. Wire the repo for your agent:
-
-   ```bash
-   branch-review init /path/to/your/repo
-   ```
-
-   This writes the MCP config and agent instructions. See [What `init` writes](#what-init-writes).
-
-Then start the app, open the repo, and pick an agent under **Apply with**. If you pick nothing, the app picks the first agent that is ready. If no CLI is ready, it picks "My own agent".
+Then start the app, open the repo, and pick an agent under **Apply with**. If you pick nothing, the app picks the first agent that is ready.
 
 ## How the CLI agents work
 
@@ -57,24 +48,37 @@ The server uses these flags:
 
 If the agent fails, the server takes the comment back (it is no longer sent) and shows the reason on the comment as `applyError`. Typical reasons are "not signed in", a timeout (10 minutes), an agent that made no file changes, or a cherry-pick conflict. Fix the cause and send the comment again.
 
+## Who may rewrite history
+
+Only **Apply review fixes** may rewrite history. It is gated by a confirmation dialog.
+
+The sparkle and auto-apply only add new commits. If an agent changes history in the sparkle flow, the server discards the change and shows the reason on the comment. If a comment needs a history rewrite (split, combine, reorder), the agent says so, and the comment waits for **Apply review fixes**.
+
+## The "Apply review fixes" button
+
+One click applies all feedback on the review branch. You can leave any comment at the commit level, for example "split this into one commit per route" or "combine this with the next commit". Any instruction you could give an agent in chat works.
+
+1. **Gather.** The server collects every open comment (commit, file and line), saved commit message edits, and the commit list.
+2. **Plan and apply.** One agent run gets all of it and picks an order that satisfies all comments. It works in a scratch worktree on branch `branch-review/plan`. Your review branch does not move.
+3. **Conflicts.** If two or more comments cannot all be satisfied, nothing is applied. Each conflicting comment gets an agent reply that says why and names the other comments. The error banner lists them too.
+4. **Checks and publish.** If no comment conflicts, the server checks that no rebase is left in progress, the tree is clean, and the branch is still built on the base. Then it saves the old tip under `refs/branch-review/backup/<branch>/<time>` and moves the review branch. To undo, run `git branch -f <branch> <backup ref>`. The server never pushes.
+5. **Fold and reword.** The server folds each `fix(review):` commit into the commit it belongs to, and writes saved commit message edits.
+
+Comments, reviewed marks and message edits follow their commits. A commit with the same change keeps its marks. A commit that the agent split, combined or rewrote loses its reviewed mark. If the agent rewrote a commit that had a saved message edit, the edit is dropped and the app tells you. The agent is told about message edits and applies them when it rewrites that commit.
+
+A question gets an agent reply and resolves, with no change to the branch. The server trusts the agent to report conflicts. It checks the git state, not whether a split matches what you meant, so review the result and use the backup ref if you disagree.
+
+Apply review fixes needs Cursor Agent or Claude Code. With Claude Code, the server allows file edits and `git` commands only.
+
 ## The "Auto Apply Changes" checkbox
 
 The checkbox does not turn the feature on. Any comment you send with the sparkle is applied. The checkbox controls one thing only: whether a comment is sent **by itself** a few seconds after you write it.
 
 When the checkbox is on, a new comment shows a countdown. You can pause it, send it now, or take it back. The delay is `autoApplyDelaySeconds` (0 to 300) in `config.json`.
 
-## "My own agent (MCP)"
+## MCP tools
 
-With this choice, the server does nothing to a sent comment. Your own agent session does the work.
-
-1. Run `branch-review init` once for the repo.
-2. Open the repo in Cursor or Claude Code. Approve the `branch-review` MCP server when asked.
-3. Start the loop:
-   - Claude Code: run the slash command `/apply-branch-review`.
-   - Cursor: ask the agent to "apply branch review comments". The rule in `.cursor/rules/branch-review.mdc` tells it to keep polling.
-4. Click the sparkle in the UI. The agent picks up the comment, edits your working tree, and resolves it.
-
-Use this choice when you want to see the edits as they happen, or when no agent CLI is available.
+The bundled MCP server is still available for agents that want to read and resolve comments. It is no longer an **Apply with** choice. See [MCP.md](MCP.md).
 
 ## What `init` writes
 
@@ -117,7 +121,7 @@ An auto-apply agent can run code in the worktree. Send only comments you wrote.
 | Run `branch-review doctor` and the agent shows "not found" | The CLI is not on `PATH`. The server also looks in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. |
 | Comment returns with "not signed in" | Run `agent login` (Cursor) or `claude` (Claude), then send the comment again. |
 | Comment returns with "timed out" | The agent ran for more than 10 minutes. Split the comment into smaller ones. |
-| Comment is sent and nothing happens | Check **Apply with**. If it says "My own agent", your agent loop must be running. |
-| Two agents change the same comment | A CLI choice and your own MCP loop are both active. Pick "My own agent" when you run your own loop, or stop the loop when you pick a CLI. |
+| Comment says it needs a history rewrite | The sparkle only adds commits. Use **Apply review fixes** for splits, combines and reorders. |
+| Apply review fixes says comments conflict | Read the reply on each listed comment. Change or remove one of them, then apply again. |
 | Cherry-pick conflict | The review branch moved. The cherry-pick is aborted and the comment returns with the reason. Send it again. |
 | `403` in the browser console | You opened the UI from a non-loopback host. Use `http://localhost:8787`. |
