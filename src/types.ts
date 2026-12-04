@@ -229,13 +229,13 @@ export type MetaResponse = {
 export type DiffStrategy = 'structural' | 'lines'
 
 /** What the server returns when no strategy is requested. */
-export const DEFAULT_DIFF_STRATEGY: DiffStrategy = 'structural'
+export const DEFAULT_DIFF_STRATEGY: DiffStrategy = 'lines'
 
 export const DIFF_STRATEGY_OPTIONS: { value: DiffStrategy; label: string; hint: string }[] = [
+  { value: 'lines', label: 'Lines', hint: "Git's line-by-line diff (same idea as GitHub)." },
   {
     value: 'structural',
     label: 'Structural',
     hint: 'Pairs functions and classes by name first, so an inserted block does not split an edited one.',
   },
-  { value: 'lines', label: 'Lines', hint: "Git's line-by-line diff." },
 ]
