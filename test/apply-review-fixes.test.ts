@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, test } from 'node:test'
 import { applyReviewFixes } from '../server/apply/cleanup-commits.js'
 import {
   addComment,
+  mutateComments,
   readComments,
   upsertMessageEdit,
   writeConfig,
@@ -220,6 +223,87 @@ describe('applyReviewFixes', () => {
       await assert.rejects(() => applyReviewFixes(fixture.repoPath, { env }), /Nothing to apply/)
     } finally {
       await fixture.cleanup()
+    }
+  })
+
+  test('when a review fix renames across commits then fold splits by path and does not conflict', async () => {
+    const repoPath = await mkdtemp(path.join(tmpdir(), 'branch-review-fold-'))
+    try {
+      await git(repoPath, ['init', '--quiet', '--initial-branch=main'])
+      await writeFile(path.join(repoPath, 'base.txt'), 'base\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'base'])
+
+      await git(repoPath, ['checkout', '--quiet', '-b', 'feat/api'])
+      await writeFile(path.join(repoPath, 'api.js'), 'export const SavedViews = {}\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'add SavedViews api'])
+      const commit1 = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      await writeFile(
+        path.join(repoPath, 'manager.js'),
+        "import { SavedViews } from './api.js'\nexport const m = SavedViews\n",
+        'utf8',
+      )
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'add manager'])
+      const commit2 = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      await writeConfig(repoPath, {
+        baseBranch: 'main',
+        reviewBranch: 'feat/api',
+        autoApplyDriver: 'cursor',
+      })
+      const commentsBeforeFix = await addComment(repoPath, 'feat/api', 'main', {
+        kind: 'line',
+        commitSha: commit1,
+        path: 'api.js',
+        line: 1,
+        lineType: 'added',
+        body: 'Add Api as a suffix so it is clear.',
+      })
+      const commentId = commentsBeforeFix.comments.at(-1)!.id
+
+      await writeFile(path.join(repoPath, 'api.js'), 'export const SavedViewsApi = {}\n', 'utf8')
+      await writeFile(
+        path.join(repoPath, 'manager.js'),
+        "import { SavedViewsApi } from './api.js'\nexport const m = SavedViewsApi\n",
+        'utf8',
+      )
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, [
+        'commit',
+        '--quiet',
+        '-m',
+        `fix(review): Add Api as a suffix so it is clear.\n\nApplies review comment ${commentId}.`,
+      ])
+      const fixSha = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      await mutateComments(repoPath, 'feat/api', 'main', (file) => {
+        const comment = file.comments.find((entry) => entry.id === commentId)
+        assert.ok(comment)
+        comment.resolved = true
+        comment.applyCommitSha = fixSha
+      })
+
+      const env = agentEnv('no-report')
+      const result = await applyReviewFixes(repoPath, { env })
+
+      const subjects = (
+        await git(repoPath, ['log', '--reverse', '--format=%s', 'main..feat/api'])
+      )
+        .trim()
+        .split('\n')
+      assert.deepEqual(subjects, ['add SavedViews api', 'add manager'])
+      assert.equal(result.folded, 1)
+
+      const apiAt1 = await git(repoPath, ['show', 'feat/api~1:api.js'])
+      const managerAtTip = await git(repoPath, ['show', 'feat/api:manager.js'])
+      assert.match(apiAt1, /SavedViewsApi/)
+      assert.match(managerAtTip, /SavedViewsApi/)
+      assert.doesNotMatch(apiAt1, /export const SavedViews =/)
+    } finally {
+      await rm(repoPath, { recursive: true, force: true })
     }
   })
 })

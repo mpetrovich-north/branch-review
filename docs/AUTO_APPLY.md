@@ -36,8 +36,9 @@ Then start the app, open the repo, and pick an agent under **Apply with**. If yo
 2. Every second, the server looks for a dispatched comment that is ready.
 3. The server makes an isolated git worktree at `.branch-review/worktrees/auto-apply`. Your own working tree is never touched.
 4. The server runs the agent CLI in that worktree. A change request runs in edit mode. A question runs in read-only ask mode.
-5. For a change request, the server commits `fix(review): ...` and cherry-picks the commit onto the review branch. The comment resolves.
-6. For a question, the agent answer is added as a reply in the comment thread.
+5. Both modes get the commit SHA, subject, body, and the relevant diff in the prompt (line hunk, whole-file diff, or full commit diff). Ask mode must not rely on shell tools to rediscover that context.
+6. For a change request, the server commits `fix(review): ...` and cherry-picks the commit onto the review branch. The comment resolves.
+7. For a question, the agent answer is added as a reply in the comment thread.
 
 The server uses these flags:
 
@@ -62,7 +63,7 @@ One click applies all feedback on the review branch. You can leave any comment a
 2. **Plan and apply.** One agent run gets all of it and picks an order that satisfies all comments. It works in a scratch worktree on branch `branch-review/plan`. Your review branch does not move.
 3. **Conflicts.** If two or more comments cannot all be satisfied, nothing is applied. Each conflicting comment gets an agent reply that says why and names the other comments. The error banner lists them too.
 4. **Checks and publish.** If no comment conflicts, the server checks that no rebase is left in progress, the tree is clean, and the branch is still built on the base. Then it saves the old tip under `refs/branch-review/backup/<branch>/<time>` and moves the review branch. To undo, run `git branch -f <branch> <backup ref>`. The server never pushes.
-5. **Fold and reword.** The server folds each `fix(review):` commit into the commit it belongs to, and writes saved commit message edits.
+5. **Fold and reword.** The server folds each `fix(review):` commit into the commit it belongs to, and writes saved commit message edits. When one fix touches files that only apply onto later commits (for example a rename that also updates call sites), the server splits that fix by path before the rebase so the fold does not conflict.
 
 Comments, reviewed marks and message edits follow their commits. A commit with the same change keeps its marks. A commit that the agent split, combined or rewrote loses its reviewed mark. If the agent rewrote a commit that had a saved message edit, the edit is dropped and the app tells you. The agent is told about message edits and applies them when it rewrites that commit.
 
@@ -123,5 +124,6 @@ An auto-apply agent can run code in the worktree. Send only comments you wrote.
 | Comment returns with "timed out" | The agent ran for more than 10 minutes. Split the comment into smaller ones. |
 | Comment says it needs a history rewrite | The sparkle only adds commits. Use **Apply review fixes** for splits, combines and reorders. |
 | Apply review fixes says comments conflict | Read the reply on each listed comment. Change or remove one of them, then apply again. |
+| Apply review fixes fails with a rebase conflict on a rename | Fixed in current branch-review: a fix that updates later call sites is split by path before fold. Update branch-review and click **Apply review fixes** again. |
 | Cherry-pick conflict | The review branch moved. The cherry-pick is aborted and the comment returns with the reason. Send it again. |
 | `403` in the browser console | You opened the UI from a non-loopback host. Use `http://localhost:8787`. |

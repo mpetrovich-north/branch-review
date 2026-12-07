@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { describe, it } from 'node:test'
 import {
   buildFixupRebaseTodo,
   buildShaRemapAfterFold,
   isReviewFixCommit,
+  partitionFixPathsByTarget,
   pruneResolvedCommentsAfterHistoryRewrite,
   remapCommentsFileAfterFold,
   resolveReviewFixTargets,
+  splitFixupsForFold,
 } from '../server/apply/cleanup-commits.js'
 import type { Comment, CommentsFile } from '../server/schema.js'
 import type { CommitSummary } from '../server/git.js'
+import { git } from './helpers.js'
 
 function commit(sha: string, subject: string, body = ''): CommitSummary {
   return {
@@ -82,6 +88,104 @@ describe('cleanup commits', () => {
       'pick 222 two',
       'fixup 333 fix(review): two',
     ])
+  })
+
+  it('buildFixupRebaseTodo keeps original fixes out of pick when fixups are split parts', () => {
+    const commits = [
+      commit('111', 'one'),
+      commit('222', 'two'),
+      commit('333', 'fix(review): rename', 'Applies review comment C1'),
+    ]
+    const skipPick = new Set(['333'])
+    const targets = new Map([
+      ['aaa', '111'],
+      ['bbb', '222'],
+    ])
+    const subjects = new Map([
+      ['aaa', 'fix(review): rename'],
+      ['bbb', 'fix(review): rename'],
+    ])
+    const { lines } = buildFixupRebaseTodo(commits, skipPick, targets, {}, subjects)
+    assert.deepEqual(lines, [
+      'pick 111 one',
+      'fixup aaa fix(review): rename',
+      'pick 222 two',
+      'fixup bbb fix(review): rename',
+    ])
+  })
+
+  it('partitionFixPathsByTarget sends early-commit hunks to the comment target and later call sites to later commits', async () => {
+    const repoPath = await mkdtemp(path.join(tmpdir(), 'branch-review-split-'))
+    try {
+      await git(repoPath, ['init', '--quiet', '--initial-branch=main'])
+      await writeFile(path.join(repoPath, 'base.txt'), 'base\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'base'])
+
+      await git(repoPath, ['checkout', '--quiet', '-b', 'feat'])
+      await writeFile(path.join(repoPath, 'api.js'), 'export const SavedViews = {}\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'add api'])
+      const commit1 = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      await writeFile(
+        path.join(repoPath, 'manager.js'),
+        "import { SavedViews } from './api.js'\nSavedViews.get()\n",
+        'utf8',
+      )
+      await writeFile(
+        path.join(repoPath, 'api.test.js'),
+        "import { SavedViews } from './api.js'\nSavedViews.get()\n",
+        'utf8',
+      )
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'add manager'])
+      const commit2 = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      await writeFile(path.join(repoPath, 'api.js'), 'export const SavedViewsApi = {}\n', 'utf8')
+      await writeFile(
+        path.join(repoPath, 'manager.js'),
+        "import { SavedViewsApi } from './api.js'\nSavedViewsApi.get()\n",
+        'utf8',
+      )
+      await writeFile(
+        path.join(repoPath, 'api.test.js'),
+        "import { SavedViewsApi } from './api.js'\nSavedViewsApi.get()\n",
+        'utf8',
+      )
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'fix(review): Add Api suffix'])
+      const fixSha = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      const commits = [
+        commit(commit1, 'add api'),
+        commit(commit2, 'add manager'),
+        commit(fixSha, 'fix(review): Add Api suffix', 'Applies review comment C1'),
+      ]
+      const groups = await partitionFixPathsByTarget(
+        repoPath,
+        commits,
+        new Set([fixSha]),
+        fixSha,
+        commit1,
+      )
+
+      assert.deepEqual(groups.get(commit1), ['api.js'])
+      assert.equal(groups.get(commit2)?.sort().join(','), 'api.test.js,manager.js')
+
+      const split = await splitFixupsForFold(
+        repoPath,
+        commits,
+        new Set([fixSha]),
+        new Map([[fixSha, commit1]]),
+      )
+      assert.equal(split.rebaseFixShas.size, 2)
+      assert.equal(split.rebaseFixTargets.size, 2)
+      assert.ok([...split.rebaseFixTargets.values()].includes(commit1))
+      assert.ok([...split.rebaseFixTargets.values()].includes(commit2))
+    } finally {
+      await rm(repoPath, { recursive: true, force: true })
+    }
   })
 
   it('buildShaRemapAfterFold preserves order without fix commits', () => {

@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process'
-import { writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { unlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -127,9 +129,16 @@ export function formatCommitMessage(commit: CommitSummary, edit: MessageEdit): s
 
 export function buildFixupRebaseTodo(
   commits: CommitSummary[],
-  fixCommitShas: Set<string>,
+  /**
+   * Branch commits to omit from pick/reword. Always the original `fix(review):`
+   * commits, including ones that were split into partial objects for rebase.
+   */
+  skipPickShas: Set<string>,
+  /** Fixup commit sha → branch commit it folds into (may be split parts). */
   fixTargetBySha: Map<string, string>,
   messageEdits: Record<string, MessageEdit> = {},
+  /** Subjects for fix commits that are not in `commits` (split parts). */
+  fixSubjectsBySha: Map<string, string> = new Map(),
 ): { lines: string[]; rewordMessages: string[] } {
   const fixupsByTarget = new Map<string, string[]>()
   for (const [fixSha, targetSha] of fixTargetBySha) {
@@ -138,12 +147,12 @@ export function buildFixupRebaseTodo(
     fixupsByTarget.set(targetSha, list)
   }
 
-  const fixBySha = new Map(commits.filter((c) => fixCommitShas.has(c.sha)).map((c) => [c.sha, c]))
+  const fixBySha = new Map(commits.map((c) => [c.sha, c]))
 
   const lines: string[] = []
   const rewordMessages: string[] = []
   for (const commit of commits) {
-    if (fixCommitShas.has(commit.sha)) {
+    if (skipPickShas.has(commit.sha)) {
       continue
     }
     const edit = messageEdits[commit.sha]
@@ -154,13 +163,287 @@ export function buildFixupRebaseTodo(
     }
     const fixupShas = fixupsByTarget.get(commit.sha) ?? []
     for (const fixSha of fixupShas) {
-      const fix = fixBySha.get(fixSha)
-      if (!fix) continue
-      lines.push(`fixup ${fix.sha} ${escapeRebaseSubject(fix.subject)}`)
+      const subject =
+        fixBySha.get(fixSha)?.subject ?? fixSubjectsBySha.get(fixSha) ?? 'fix(review):'
+      lines.push(`fixup ${fixSha} ${escapeRebaseSubject(subject)}`)
     }
   }
 
   return { lines, rewordMessages }
+}
+
+async function gitStdout(
+  cwd: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<string> {
+  const { stdout } = await execFileAsync('git', args, {
+    cwd,
+    env,
+    maxBuffer: 16 * 1024 * 1024,
+  })
+  return stdout
+}
+
+/** Paths changed between a commit and its parent (name-only, no renames detected). */
+export async function listPathsChangedInCommit(cwd: string, sha: string): Promise<string[]> {
+  const stdout = await gitStdout(cwd, [
+    'diff-tree',
+    '--no-commit-id',
+    '--name-only',
+    '-r',
+    sha,
+  ])
+  return stdout.split('\n').map((line) => line.trim()).filter(Boolean)
+}
+
+async function pathExistsInCommit(cwd: string, sha: string, filePath: string): Promise<boolean> {
+  try {
+    await gitStdout(cwd, ['cat-file', '-e', `${sha}:${filePath}`])
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * True when `git diff targetSha fixSha -- path` applies cleanly onto `targetSha`.
+ * Used to decide whether a review-fix hunk can fold into that commit.
+ */
+export async function pathPatchAppliesToCommit(
+  cwd: string,
+  targetSha: string,
+  fixSha: string,
+  filePath: string,
+): Promise<boolean> {
+  const patch = await gitStdout(cwd, ['diff', targetSha, fixSha, '--', filePath])
+  if (patch.trim() === '') {
+    return true
+  }
+  const id = randomUUID()
+  const patchFile = path.join(os.tmpdir(), `branch-review-patch-${id}.diff`)
+  const indexFile = path.join(os.tmpdir(), `branch-review-apply-${id}.index`)
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_INDEX_FILE: indexFile }
+  try {
+    await writeFile(patchFile, patch, 'utf8')
+    // Check against the target commit's tree, not the worktree tip.
+    await gitStdout(cwd, ['read-tree', targetSha], env)
+    await gitStdout(cwd, ['apply', '--cached', '--check', '--whitespace=nowarn', patchFile], env)
+    return true
+  } catch {
+    return false
+  } finally {
+    await unlink(patchFile).catch(() => {})
+    await unlink(indexFile).catch(() => {})
+  }
+}
+
+/**
+ * Picks the earliest branch commit (preferring the comment target) that can
+ * accept this file's patch from the review-fix commit.
+ *
+ * Auto-apply often updates call sites in later commits while the comment sits
+ * on an earlier one. Folding the whole tip fix onto the early commit then
+ * conflicts. Splitting by path avoids that.
+ */
+export async function resolvePathFoldTarget(
+  cwd: string,
+  filePath: string,
+  fixSha: string,
+  primaryTargetSha: string,
+  candidateShas: string[],
+): Promise<string> {
+  const existedBeforeFix = await pathExistsInCommit(cwd, `${fixSha}^`, filePath)
+  const existsInFix = await pathExistsInCommit(cwd, fixSha, filePath)
+
+  for (const candidate of candidateShas) {
+    const existsInCandidate = await pathExistsInCommit(cwd, candidate, filePath)
+
+    if (!existsInCandidate && !existsInFix) {
+      continue
+    }
+
+    if (!existsInCandidate) {
+      if (existedBeforeFix) {
+        // File was already on the branch (added in a later commit). Do not
+        // treat the fix as a pure add onto an early commit. Only the commit
+        // that introduces the file may receive it.
+        const touchedHere = (await listPathsChangedInCommit(cwd, candidate)).includes(filePath)
+        if (!touchedHere) {
+          continue
+        }
+      } else if (candidate !== primaryTargetSha) {
+        // Brand-new file from the fix: keep it with the comment target.
+        continue
+      } else {
+        return primaryTargetSha
+      }
+    }
+
+    if (await pathPatchAppliesToCommit(cwd, candidate, fixSha, filePath)) {
+      return candidate
+    }
+  }
+
+  throw new Error(
+    `Could not fold ${filePath} from review fix ${fixSha.slice(0, 7)} into any commit ` +
+      `from ${primaryTargetSha.slice(0, 7)} onward. Resolve the conflict by hand, then retry.`,
+  )
+}
+
+/** Groups paths in a review-fix commit by the branch commit they should fold into. */
+export async function partitionFixPathsByTarget(
+  cwd: string,
+  commits: CommitSummary[],
+  fixCommitShas: Set<string>,
+  fixSha: string,
+  primaryTargetSha: string,
+): Promise<Map<string, string[]>> {
+  const index = indexBySha(commits)
+  const fixIndex = index.get(fixSha)
+  const primaryIndex = index.get(primaryTargetSha)
+  if (fixIndex === undefined || primaryIndex === undefined) {
+    throw new Error(`Missing commit while partitioning review fix ${fixSha.slice(0, 7)}`)
+  }
+
+  const candidates: string[] = []
+  for (const commit of commits) {
+    if (fixCommitShas.has(commit.sha)) continue
+    const commitIndex = index.get(commit.sha)
+    if (commitIndex === undefined) continue
+    if (commitIndex < primaryIndex || commitIndex >= fixIndex) continue
+    candidates.push(commit.sha)
+  }
+  if (candidates[0] !== primaryTargetSha) {
+    candidates.sort((left, right) => (index.get(left) ?? 0) - (index.get(right) ?? 0))
+  }
+
+  const paths = await listPathsChangedInCommit(cwd, fixSha)
+  const groups = new Map<string, string[]>()
+  for (const filePath of paths) {
+    const target = await resolvePathFoldTarget(
+      cwd,
+      filePath,
+      fixSha,
+      primaryTargetSha,
+      candidates,
+    )
+    const list = groups.get(target) ?? []
+    list.push(filePath)
+    groups.set(target, list)
+  }
+  return groups
+}
+
+/**
+ * Builds a commit object whose tree is `fix^` plus only `paths` taken from `fixSha`.
+ * The commit is not on any branch. Rebase fixup only needs the object.
+ */
+export async function createPartialFixCommit(
+  cwd: string,
+  fixSha: string,
+  paths: string[],
+  message: string,
+): Promise<string> {
+  const parent = (await gitStdout(cwd, ['rev-parse', `${fixSha}^`])).trim()
+  const indexFile = path.join(os.tmpdir(), `branch-review-fixup-${randomUUID()}.index`)
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_INDEX_FILE: indexFile }
+  try {
+    await gitStdout(cwd, ['read-tree', parent], env)
+    for (const filePath of paths) {
+      const ls = await gitStdout(cwd, ['ls-tree', '-z', fixSha, '--', filePath])
+      if (ls.length === 0) {
+        await gitStdout(cwd, ['update-index', '--force-remove', '--', filePath], env)
+        continue
+      }
+      // ls-tree -z: <mode> <type> <sha>\t<path>\0
+      const entry = ls.replace(/\0$/, '')
+      const tab = entry.indexOf('\t')
+      const meta = tab >= 0 ? entry.slice(0, tab) : entry
+      const [mode, , blob] = meta.split(/\s+/)
+      if (!mode || !blob) {
+        throw new Error(`Could not read ${filePath} from ${fixSha.slice(0, 7)}`)
+      }
+      await gitStdout(
+        cwd,
+        ['update-index', '--add', '--cacheinfo', `${mode},${blob},${filePath}`],
+        env,
+      )
+    }
+    const tree = (await gitStdout(cwd, ['write-tree'], env)).trim()
+    return (
+      await gitStdout(cwd, ['commit-tree', tree, '-p', parent, '-m', message])
+    ).trim()
+  } finally {
+    await unlink(indexFile).catch(() => {})
+  }
+}
+
+export type SplitFixupsForFoldResult = {
+  /** Fix commit shas to feed the rebase todo (may include split parts). */
+  rebaseFixShas: Set<string>
+  /** Target commit for each rebase fix sha. */
+  rebaseFixTargets: Map<string, string>
+  /** Subjects for split parts that are not listed in branch commits. */
+  rebaseFixSubjects: Map<string, string>
+}
+
+/**
+ * When a review-fix commit touches files that only apply onto later branch
+ * commits, replace it with one partial commit per fold target.
+ */
+export async function splitFixupsForFold(
+  cwd: string,
+  commits: CommitSummary[],
+  fixCommitShas: Set<string>,
+  fixTargetBySha: Map<string, string>,
+): Promise<SplitFixupsForFoldResult> {
+  const rebaseFixShas = new Set<string>()
+  const rebaseFixTargets = new Map<string, string>()
+  const rebaseFixSubjects = new Map<string, string>()
+
+  for (const [fixSha, primaryTarget] of fixTargetBySha) {
+    const fix = commits.find((commit) => commit.sha === fixSha)
+    if (!fix) {
+      throw new Error(`Missing review fix commit ${fixSha.slice(0, 7)}`)
+    }
+
+    const groups = await partitionFixPathsByTarget(
+      cwd,
+      commits,
+      fixCommitShas,
+      fixSha,
+      primaryTarget,
+    )
+
+    if (groups.size === 0) {
+      rebaseFixShas.add(fixSha)
+      rebaseFixTargets.set(fixSha, primaryTarget)
+      continue
+    }
+
+    if (groups.size === 1) {
+      const onlyTarget = groups.keys().next().value!
+      rebaseFixShas.add(fixSha)
+      rebaseFixTargets.set(fixSha, onlyTarget)
+      continue
+    }
+
+    const message = fix.body.trim() === '' ? fix.subject : `${fix.subject}\n\n${fix.body}`
+    const orderedTargets = [...groups.keys()].sort(
+      (left, right) =>
+        (indexBySha(commits).get(left) ?? 0) - (indexBySha(commits).get(right) ?? 0),
+    )
+    for (const target of orderedTargets) {
+      const paths = groups.get(target) ?? []
+      const partSha = await createPartialFixCommit(cwd, fixSha, paths, message)
+      rebaseFixShas.add(partSha)
+      rebaseFixTargets.set(partSha, target)
+      rebaseFixSubjects.set(partSha, fix.subject)
+    }
+  }
+
+  return { rebaseFixShas, rebaseFixTargets, rebaseFixSubjects }
 }
 
 /** Maps pre-rebase branch commit shas to post-rebase shas (fix commits omitted, order preserved). */
@@ -404,18 +687,31 @@ async function applyReviewFixesLocked(
     fixCommits.length > 0
       ? resolveReviewFixTargets(commits, fixCommits, commentsFile.comments)
       : new Map<string, string>()
-  const { lines: todoLines, rewordMessages } = buildFixupRebaseTodo(
-    commits,
-    fixCommitShas,
-    fixTargetBySha,
-    messageEdits,
-  )
 
   const gitCwd = await resolveReviewBranchGitCwd(root, reviewBranch)
   if (gitCwd !== root) {
     await syncWorktreeToBranch(gitCwd, reviewBranch, root)
   }
   const baseSha = await resolveCommitish(gitCwd, baseBranch)
+
+  // Auto-apply may change call sites in later commits while the comment sits on
+  // an earlier one. Split those fix commits per path so fixup does not conflict.
+  const split =
+    fixTargetBySha.size > 0
+      ? await splitFixupsForFold(gitCwd, commits, fixCommitShas, fixTargetBySha)
+      : {
+          rebaseFixShas: new Set<string>(),
+          rebaseFixTargets: new Map<string, string>(),
+          rebaseFixSubjects: new Map<string, string>(),
+        }
+
+  const { lines: todoLines, rewordMessages } = buildFixupRebaseTodo(
+    commits,
+    fixCommitShas,
+    split.rebaseFixTargets.size > 0 ? split.rebaseFixTargets : fixTargetBySha,
+    messageEdits,
+    split.rebaseFixSubjects,
+  )
 
   await runInteractiveRebase(root, gitCwd, baseSha, todoLines, rewordMessages)
   if (gitCwd !== root) {
@@ -442,8 +738,10 @@ async function applyReviewFixesLocked(
     )
   })
 
+  const foldTargets =
+    split.rebaseFixTargets.size > 0 ? split.rebaseFixTargets : fixTargetBySha
   const affectedCommitShas = new Set<string>()
-  for (const targetSha of fixTargetBySha.values()) {
+  for (const targetSha of foldTargets.values()) {
     affectedCommitShas.add(remap.get(targetSha) ?? targetSha)
   }
 
