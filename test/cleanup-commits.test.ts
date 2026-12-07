@@ -64,6 +64,40 @@ describe('cleanup commits', () => {
     assert.equal(targets.get('333'), '222')
   })
 
+  it('resolveReviewFixTargets walks through a fix that targets another fix', () => {
+    const commits = [
+      commit('111', 'feat one'),
+      commit('222', 'fix(review): first', 'Applies review comment C1'),
+      commit('333', 'fix(review): second', 'Applies review comment C2'),
+    ]
+    const fixes = [commits[1]!, commits[2]!]
+    const comments: Comment[] = [
+      {
+        id: 'C1',
+        kind: 'line',
+        commitSha: '111',
+        path: 'a.ts',
+        line: 1,
+        lineType: 'added',
+        body: 'first',
+        createdAt: '2024-01-01T00:00:00Z',
+      },
+      {
+        id: 'C2',
+        kind: 'line',
+        commitSha: '222',
+        path: 'a.ts',
+        line: 2,
+        lineType: 'added',
+        body: 'second',
+        createdAt: '2024-01-01T00:00:00Z',
+      },
+    ]
+    const targets = resolveReviewFixTargets(commits, fixes, comments)
+    assert.equal(targets.get('222'), '111')
+    assert.equal(targets.get('333'), '111')
+  })
+
   it('buildFixupRebaseTodo uses reword when a commit has a message edit', () => {
     const commits = [commit('111', 'one'), commit('222', 'two')]
     const { lines, rewordMessages } = buildFixupRebaseTodo(commits, new Set(), new Map(), {

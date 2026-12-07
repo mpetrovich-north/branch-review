@@ -52,7 +52,31 @@ function indexBySha(commits: CommitSummary[]): Map<string, number> {
   return map
 }
 
-/** Maps each review-fix commit sha to the commit it should fold into. */
+function commentTargetSha(
+  fix: CommitSummary,
+  byId: Map<string, Comment>,
+  byApplySha: Map<string, Comment>,
+  branchShas: Set<string>,
+): string | undefined {
+  const trailer = fix.body.match(COMMENT_ID_TRAILER)
+  if (trailer?.[1]) {
+    const comment = byId.get(trailer[1])
+    if (comment?.commitSha && branchShas.has(comment.commitSha)) {
+      return comment.commitSha
+    }
+  }
+  const comment = byApplySha.get(fix.sha)
+  if (comment?.commitSha && branchShas.has(comment.commitSha)) {
+    return comment.commitSha
+  }
+  return undefined
+}
+
+/**
+ * Maps each review-fix commit sha to the non-fix branch commit it should
+ * fold into. When a comment sits on another `fix(review):` commit, walks to
+ * that fix's target so fold never aims at a commit that will be dropped.
+ */
 export function resolveReviewFixTargets(
   commits: CommitSummary[],
   fixCommits: CommitSummary[],
@@ -67,32 +91,42 @@ export function resolveReviewFixTargets(
   }
 
   const branchShas = new Set(commits.map((c) => c.sha))
+  const fixShaSet = new Set(fixCommits.map((c) => c.sha))
+  const fixBySha = new Map(fixCommits.map((c) => [c.sha, c]))
   const index = indexBySha(commits)
   const targets = new Map<string, string>()
 
   for (const fix of fixCommits) {
-    let targetSha: string | undefined
-
-    const trailer = fix.body.match(COMMENT_ID_TRAILER)
-    if (trailer?.[1]) {
-      const comment = byId.get(trailer[1])
-      if (comment?.commitSha && branchShas.has(comment.commitSha)) {
-        targetSha = comment.commitSha
-      }
-    }
-
-    if (!targetSha) {
-      const comment = byApplySha.get(fix.sha)
-      if (comment?.commitSha && branchShas.has(comment.commitSha)) {
-        targetSha = comment.commitSha
-      }
-    }
+    let targetSha = commentTargetSha(fix, byId, byApplySha, branchShas)
 
     if (!targetSha) {
       throw new Error(
         `Could not find a branch commit to fold review fix ${fix.shortSha} into. ` +
           'Ensure the original commit is still on this branch.',
       )
+    }
+
+    const seen = new Set<string>([fix.sha])
+    while (fixShaSet.has(targetSha)) {
+      if (seen.has(targetSha)) {
+        throw new Error(
+          `Review fix ${fix.shortSha} has a circular fold target through ${targetSha.slice(0, 7)}.`,
+        )
+      }
+      seen.add(targetSha)
+      const nestedFix = fixBySha.get(targetSha)
+      if (!nestedFix) {
+        throw new Error(
+          `Review fix ${fix.shortSha} targets missing fix commit ${targetSha.slice(0, 7)}.`,
+        )
+      }
+      const nestedTarget = commentTargetSha(nestedFix, byId, byApplySha, branchShas)
+      if (!nestedTarget) {
+        throw new Error(
+          `Could not resolve fold target for nested review fix ${nestedFix.shortSha}.`,
+        )
+      }
+      targetSha = nestedTarget
     }
 
     const targetIndex = index.get(targetSha)
@@ -207,8 +241,12 @@ async function pathExistsInCommit(cwd: string, sha: string, filePath: string): P
 }
 
 /**
- * True when `git diff targetSha fixSha -- path` applies cleanly onto `targetSha`.
- * Used to decide whether a review-fix hunk can fold into that commit.
+ * True when the review-fix commit's own hunk for `filePath` (`fix^..fix`)
+ * applies cleanly onto `targetSha`.
+ *
+ * Uses the fix's patch, not `diff(target, fix)`. A tip-to-target diff always
+ * applies onto the target by construction and cannot tell which commit owns
+ * the change.
  */
 export async function pathPatchAppliesToCommit(
   cwd: string,
@@ -216,7 +254,7 @@ export async function pathPatchAppliesToCommit(
   fixSha: string,
   filePath: string,
 ): Promise<boolean> {
-  const patch = await gitStdout(cwd, ['diff', targetSha, fixSha, '--', filePath])
+  const patch = await gitStdout(cwd, ['diff', `${fixSha}^`, fixSha, '--', filePath])
   if (patch.trim() === '') {
     return true
   }
@@ -258,6 +296,7 @@ export async function resolvePathFoldTarget(
 
   for (const candidate of candidateShas) {
     const existsInCandidate = await pathExistsInCommit(cwd, candidate, filePath)
+    const touchedHere = (await listPathsChangedInCommit(cwd, candidate)).includes(filePath)
 
     if (!existsInCandidate && !existsInFix) {
       continue
@@ -268,7 +307,6 @@ export async function resolvePathFoldTarget(
         // File was already on the branch (added in a later commit). Do not
         // treat the fix as a pure add onto an early commit. Only the commit
         // that introduces the file may receive it.
-        const touchedHere = (await listPathsChangedInCommit(cwd, candidate)).includes(filePath)
         if (!touchedHere) {
           continue
         }
@@ -281,6 +319,13 @@ export async function resolvePathFoldTarget(
     }
 
     if (await pathPatchAppliesToCommit(cwd, candidate, fixSha, filePath)) {
+      return candidate
+    }
+
+    // Stacked fixes on the same feature commit often need earlier fixups on
+    // that commit before their patch matches the original tree. If this
+    // feature commit owns the path, still fold here and rely on fixup order.
+    if (candidate === primaryTargetSha && touchedHere) {
       return candidate
     }
   }
