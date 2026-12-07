@@ -181,6 +181,40 @@ describe('applyReviewFixes', () => {
     }
   })
 
+  test('when the agent reports applied without rewriting then comments resolve and fix commits still fold', async () => {
+    const fixture = await createFixtureRepo()
+    try {
+      await configure(fixture)
+      const openId = await addCommitComment(fixture, 'Put the 404 check first')
+
+      await git(fixture.repoPath, ['checkout', '--quiet', 'feat/sum'])
+      await writeFile(path.join(fixture.repoPath, 'note.txt'), 'tip fix\n', 'utf8')
+      await git(fixture.repoPath, ['add', 'note.txt'])
+      await git(fixture.repoPath, [
+        'commit',
+        '--quiet',
+        '-m',
+        `fix(review): Put the 404 check first\n\nApplies review comment ${openId}.`,
+      ])
+
+      const env = agentEnv('already-applied')
+      const result = await applyReviewFixes(fixture.repoPath, { env })
+
+      const subjects = await commitSubjects(fixture)
+      const file = await readComments(fixture.repoPath, 'feat/sum', 'main')
+      const openComment = file.comments.find((entry) => entry.id === openId)
+      assert.equal(result.folded, 1)
+      assert.equal(result.commentsApplied, 1)
+      assert.equal(result.historyRewritten, false)
+      assert.deepEqual(subjects, ['Sum item values instead of counting'])
+      assert.equal(openComment?.resolved, true)
+      assert.equal(openComment?.replies?.at(-1)?.body, 'Already present at the tip.')
+      assert.match(await git(fixture.repoPath, ['show', 'feat/sum:note.txt']), /tip fix/)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
   test('when the agent returns no report then nothing is applied', async () => {
     const fixture = await createFixtureRepo()
     try {

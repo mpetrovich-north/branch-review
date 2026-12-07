@@ -49,6 +49,12 @@ if (scenario === 'split') {
   })
 } else if (scenario === 'answer') {
   report({ comments: allComments('answered', 'Because it adds the values.'), commits: [] })
+} else if (scenario === 'already-applied') {
+  // Claim applied without rewriting history (comment already satisfied at tip).
+  report({
+    comments: allComments('applied', 'Already present at the tip.'),
+    commits: [],
+  })
 } else if (scenario === 'dirty') {
   writeFileSync('calc.js', 'changed and not committed\n')
   report({ comments: allComments('applied', 'Edited.'), commits: [] })

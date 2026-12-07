@@ -578,9 +578,8 @@ export async function planOpenComments(
     const rewrote = newTip !== oldTip
     const appliedCount = report.comments.filter((entry) => entry.status === 'applied').length
     const answeredCount = report.comments.length - appliedCount
-    if (appliedCount > 0 && !rewrote) {
-      throw new Error('The agent said it applied comments but changed nothing, so nothing was applied.')
-    }
+    // Applied with an unchanged tip usually means later tip fixes already satisfy
+    // the comment. Resolve those comments and continue so fix(review) folds still run.
 
     let mapping: ShaMapping | null = null
     let backupRef: string | null = null
