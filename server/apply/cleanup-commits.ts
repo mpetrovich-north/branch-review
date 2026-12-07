@@ -23,6 +23,7 @@ import { withRepoApplyLock } from './orchestrator.js'
 import { planOpenComments } from './planner.js'
 import { reanchorLineCommentsOnCommits } from './reanchor-line-comments.js'
 import {
+  isReviewPublishGitCwd,
   publishDetachedBranchRef,
   resolveReviewBranchGitCwd,
   syncWorktreeToBranch,
@@ -734,7 +735,7 @@ async function applyReviewFixesLocked(
       : new Map<string, string>()
 
   const gitCwd = await resolveReviewBranchGitCwd(root, reviewBranch)
-  if (gitCwd !== root) {
+  if (isReviewPublishGitCwd(root, gitCwd)) {
     await syncWorktreeToBranch(gitCwd, reviewBranch, root)
   }
   const baseSha = await resolveCommitish(gitCwd, baseBranch)
@@ -759,7 +760,7 @@ async function applyReviewFixesLocked(
   )
 
   await runInteractiveRebase(root, gitCwd, baseSha, todoLines, rewordMessages)
-  if (gitCwd !== root) {
+  if (isReviewPublishGitCwd(root, gitCwd)) {
     await publishDetachedBranchRef(gitCwd, reviewBranch)
   }
 

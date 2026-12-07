@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { access, rm } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
@@ -74,12 +75,55 @@ export async function applyWorktreeHasLocalChanges(worktreePath: string): Promis
 }
 
 /**
- * Checks out `branch` in this worktree and moves it to the branch ref.
- * Used for the publish worktree so cherry-picks advance the review branch.
+ * Absolute path of the worktree that currently has `branch` checked out, or null.
+ * Detached HEADs do not count.
  */
-async function reviewBranchLockedInMain(root: string, branch: string): Promise<boolean> {
-  const mainBranch = await currentBranch(root)
-  return mainBranch === branch
+export async function findWorktreeCheckingOutBranch(
+  repoPath: string,
+  branch: string,
+): Promise<string | null> {
+  const { stdout } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], {
+    cwd: repoPath,
+  })
+  const want = `branch refs/heads/${branch}`
+  let currentPath: string | null = null
+  for (const line of stdout.split('\n')) {
+    if (line.startsWith('worktree ')) {
+      currentPath = line.slice('worktree '.length)
+      continue
+    }
+    if (line === want && currentPath) {
+      return currentPath
+    }
+    if (line === '') {
+      currentPath = null
+    }
+  }
+  return null
+}
+
+/** True when some worktree other than `exceptPath` has `branch` checked out. */
+async function reviewBranchLockedElsewhere(
+  root: string,
+  branch: string,
+  exceptPath?: string,
+): Promise<boolean> {
+  const lockedPath = await findWorktreeCheckingOutBranch(root, branch)
+  if (!lockedPath) {
+    return false
+  }
+  if (!exceptPath) {
+    return true
+  }
+  return !sameRepoPath(lockedPath, exceptPath)
+}
+
+function sameRepoPath(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return path.resolve(a) === path.resolve(b)
+  }
 }
 
 export async function syncWorktreeToBranch(
@@ -90,7 +134,9 @@ export async function syncWorktreeToBranch(
   // Server-owned worktrees: drop local edits before checkout (user clone is unaffected).
   await execFileAsync('git', ['reset', '--hard'], { cwd: worktreePath })
   await execFileAsync('git', ['clean', '-fd'], { cwd: worktreePath })
-  const useDetached = repoRoot ? await reviewBranchLockedInMain(repoRoot, branch) : false
+  const useDetached = repoRoot
+    ? await reviewBranchLockedElsewhere(repoRoot, branch, worktreePath)
+    : false
   if (useDetached) {
     await execFileAsync('git', ['checkout', '--detach', branch], { cwd: worktreePath })
   } else {
@@ -142,8 +188,8 @@ export async function ensureReviewPublishWorktree(
     return worktreePath
   }
 
-  const lockedInMain = await reviewBranchLockedInMain(root, reviewBranch)
-  const addArgs = lockedInMain
+  const lockedElsewhere = await reviewBranchLockedElsewhere(root, reviewBranch, worktreePath)
+  const addArgs = lockedElsewhere
     ? (['worktree', 'add', '--detach', worktreePath, reviewBranch] as const)
     : (['worktree', 'add', worktreePath, reviewBranch] as const)
   await execFileAsync('git', [...addArgs], { cwd: root })
@@ -151,17 +197,27 @@ export async function ensureReviewPublishWorktree(
   return worktreePath
 }
 
+/**
+ * Directory where git ops should advance `reviewBranch`.
+ * Prefers the worktree that already has that branch checked out (main or sibling)
+ * so Git does not refuse a second checkout. Falls back to the publish worktree.
+ */
 export async function resolveReviewBranchGitCwd(root: string, reviewBranch: string): Promise<string> {
-  const checkedOut = await currentBranch(root)
-  if (checkedOut === reviewBranch) {
-    return root
+  const lockedPath = await findWorktreeCheckingOutBranch(root, reviewBranch)
+  if (lockedPath) {
+    return lockedPath
   }
   return ensureReviewPublishWorktree(root, reviewBranch)
 }
 
+/** True when `cwd` is the server-owned review-publish worktree (safe to hard-reset). */
+export function isReviewPublishGitCwd(root: string, cwd: string): boolean {
+  return sameRepoPath(cwd, reviewPublishWorktreePath(root))
+}
+
 /**
  * Cherry-picks `commitSha` onto `reviewBranch`, using a hidden worktree when that branch is
- * not checked out in the user's main clone.
+ * not checked out in any existing worktree.
  */
 export async function cherryPickOntoReviewBranch(
   repoPath: string,
@@ -170,7 +226,7 @@ export async function cherryPickOntoReviewBranch(
 ): Promise<string> {
   const root = await getRepoRoot(repoPath)
   const cwd = await resolveReviewBranchGitCwd(root, reviewBranch)
-  if (cwd !== root) {
+  if (isReviewPublishGitCwd(root, cwd)) {
     await syncWorktreeToBranch(cwd, reviewBranch, root)
   }
 
@@ -181,7 +237,7 @@ export async function cherryPickOntoReviewBranch(
     throw error
   }
 
-  if (cwd !== root) {
+  if (isReviewPublishGitCwd(root, cwd)) {
     await publishDetachedBranchRef(cwd, reviewBranch)
   }
 

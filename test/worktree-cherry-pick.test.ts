@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
+import { realpathSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { test } from 'node:test'
-import { cherryPickOntoReviewBranch, ensureReviewPublishWorktree } from '../server/apply/worktree.js'
+import {
+  cherryPickOntoReviewBranch,
+  ensureReviewPublishWorktree,
+  resolveReviewBranchGitCwd,
+} from '../server/apply/worktree.js'
 import { git, type Fixture, createFixtureRepo } from './helpers.ts'
 
 async function commitOnBranch(repoPath: string, branch: string, fileBody: string): Promise<string> {
@@ -145,4 +151,43 @@ test('ensureReviewPublishWorktree works when the review branch is checked out in
   const reviewTip = (await git(repoPath, ['rev-parse', 'feat/review'])).trim()
 
   assert.equal(publishHead, reviewTip)
+})
+
+test('resolveReviewBranchGitCwd and cherry-pick use a sibling worktree that already has the review branch', async (t) => {
+  let fixture: Fixture | undefined
+  t.after(async () => {
+    await fixture?.cleanup()
+  })
+
+  fixture = await createFixtureRepo()
+  const { repoPath } = fixture
+
+  await git(repoPath, ['checkout', '--quiet', '-b', 'feat/review'])
+  await writeFile(`${repoPath}/review.txt`, 'review\n', 'utf8')
+  await git(repoPath, ['add', 'review.txt'])
+  await git(repoPath, ['commit', '--quiet', '-m', 'Review seed'])
+  await git(repoPath, ['checkout', '--quiet', '-b', 'feat/working'])
+
+  const siblingPath = path.join(repoPath, 'sibling-review')
+  await git(repoPath, ['worktree', 'add', siblingPath, 'feat/review'])
+
+  const resolved = await resolveReviewBranchGitCwd(repoPath, 'feat/review')
+  assert.equal(realpathSync(resolved), realpathSync(siblingPath))
+
+  await git(repoPath, ['checkout', '--quiet', '-b', 'branch-review/auto-apply', 'feat/review'])
+  const pickSha = await commitOnBranch(repoPath, 'branch-review/auto-apply', 'sibling fix\n')
+  await git(repoPath, ['checkout', '--quiet', 'feat/working'])
+
+  const reviewTipBefore = (await git(repoPath, ['rev-parse', 'feat/review'])).trim()
+  const reviewCommitSha = await cherryPickOntoReviewBranch(repoPath, 'feat/review', pickSha)
+  const reviewTipAfter = (await git(repoPath, ['rev-parse', 'feat/review'])).trim()
+  const siblingHead = (await git(siblingPath, ['rev-parse', 'HEAD'])).trim()
+
+  assert.notEqual(reviewTipBefore, reviewTipAfter)
+  assert.equal(reviewTipAfter, reviewCommitSha)
+  assert.equal(siblingHead, reviewCommitSha)
+
+  const publishPath = await ensureReviewPublishWorktree(repoPath, 'feat/review')
+  const publishAbbrev = (await git(publishPath, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()
+  assert.equal(publishAbbrev, 'HEAD')
 })
