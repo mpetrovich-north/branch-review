@@ -289,7 +289,15 @@ export function remapCommentsFileAfterRewrite(
     const wasOnBranch = oldShas.has(comment.commitSha)
     if (wasOnBranch) {
       const unchanged = sameContent.has(comment.commitSha)
-      if (comment.resolved === true && comment.kind !== 'commit' && !unchanged) {
+      // Keep fold anchors: a tip `fix(review):` commit still needs this comment
+      // (trailer id or applyCommitSha) to find its feature-commit target.
+      const neededForFold = Boolean(comment.applyCommitSha)
+      if (
+        comment.resolved === true &&
+        comment.kind !== 'commit' &&
+        !unchanged &&
+        !neededForFold
+      ) {
         // The anchor no longer matches a rewritten commit, so drop the resolved note.
         continue
       }
@@ -299,9 +307,8 @@ export function remapCommentsFileAfterRewrite(
       const next = map.get(comment.applyCommitSha)
       if (next) {
         comment.applyCommitSha = next
-      } else {
-        delete comment.applyCommitSha
       }
+      // When unmapped, keep the prior applyCommitSha so fold can still key by it.
     }
     kept.push(comment)
   }

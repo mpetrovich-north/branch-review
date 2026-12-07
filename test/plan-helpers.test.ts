@@ -167,6 +167,36 @@ describe('remapCommentsFileAfterRewrite', () => {
     assert.deepEqual(file.comments, [])
   })
 
+  it('when a resolved line comment still has applyCommitSha then it is kept for fold', () => {
+    const fixSha = 'f'.repeat(40)
+    const remappedFixSha = '1'.repeat(40)
+    const lineComment = {
+      id: 'l-fold',
+      kind: 'line',
+      commitSha: SHA_A,
+      path: 'f.ts',
+      line: 1,
+      lineType: 'added',
+      body: 'inline these',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      resolved: true,
+      applyCommitSha: fixSha,
+    } as Comment
+    const file = fileWith({ comments: [lineComment] })
+    const mapping = {
+      map: new Map([
+        [SHA_A, SHA_C],
+        [fixSha, remappedFixSha],
+      ]),
+      sameContent: new Set<string>(),
+    }
+    remapCommentsFileAfterRewrite(file, mapping, new Set([SHA_A, fixSha]), SHA_E)
+    assert.equal(file.comments.length, 1)
+    assert.equal(file.comments[0]?.id, 'l-fold')
+    assert.equal(file.comments[0]?.commitSha, SHA_C)
+    assert.equal(file.comments[0]?.applyCommitSha, remappedFixSha)
+  })
+
   it('when a commit has no mapping then its commit comment moves to the fallback sha', () => {
     const file = fileWith({ comments: [commitComment('c1', SHA_A)] })
     const mapping = { map: new Map<string, string>(), sameContent: new Set<string>() }
