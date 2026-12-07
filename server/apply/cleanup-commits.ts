@@ -278,12 +278,36 @@ export async function pathPatchAppliesToCommit(
 }
 
 /**
- * Picks the earliest branch commit (preferring the comment target) that can
+ * Latest candidate that changed `filePath`, or undefined when none did.
+ * Folding earlier than this makes later picks replay stale hunks on top of the
+ * already-fixed file and conflict.
+ */
+export async function latestCandidateTouchingPath(
+  cwd: string,
+  filePath: string,
+  candidateShas: string[],
+): Promise<string | undefined> {
+  let latest: string | undefined
+  for (const candidate of candidateShas) {
+    const touchedHere = (await listPathsChangedInCommit(cwd, candidate)).includes(filePath)
+    if (touchedHere) {
+      latest = candidate
+    }
+  }
+  return latest
+}
+
+/**
+ * Picks the earliest branch commit (at or after the last path touch) that can
  * accept this file's patch from the review-fix commit.
  *
  * Auto-apply often updates call sites in later commits while the comment sits
  * on an earlier one. Folding the whole tip fix onto the early commit then
  * conflicts. Splitting by path avoids that.
+ *
+ * Never fold before a later feature commit that also touches the path. That
+ * early fold looks clean against the original target tree, then breaks when
+ * rebase replays the later feature commits.
  */
 export async function resolvePathFoldTarget(
   cwd: string,
@@ -294,8 +318,11 @@ export async function resolvePathFoldTarget(
 ): Promise<string> {
   const existedBeforeFix = await pathExistsInCommit(cwd, `${fixSha}^`, filePath)
   const existsInFix = await pathExistsInCommit(cwd, fixSha, filePath)
+  const lastTouchSha = await latestCandidateTouchingPath(cwd, filePath, candidateShas)
+  const lastTouchIndex = lastTouchSha ? candidateShas.indexOf(lastTouchSha) : 0
 
-  for (const candidate of candidateShas) {
+  for (let index = lastTouchIndex; index < candidateShas.length; index++) {
+    const candidate = candidateShas[index]!
     const existsInCandidate = await pathExistsInCommit(cwd, candidate, filePath)
     const touchedHere = (await listPathsChangedInCommit(cwd, candidate)).includes(filePath)
 
@@ -322,13 +349,18 @@ export async function resolvePathFoldTarget(
     if (await pathPatchAppliesToCommit(cwd, candidate, fixSha, filePath)) {
       return candidate
     }
+  }
 
-    // Stacked fixes on the same feature commit often need earlier fixups on
-    // that commit before their patch matches the original tree. If this
-    // feature commit owns the path, still fold here and rely on fixup order.
-    if (candidate === primaryTargetSha && touchedHere) {
-      return candidate
-    }
+  // Stacked tip fixes often need earlier fixups before their own patch matches.
+  // Prefer the last touching commit so later feature picks are not replayed
+  // onto an already-fixed tree. Blob-replace commits parented on that target
+  // finish the fold when the raw patch still does not apply.
+  if (lastTouchSha) {
+    return lastTouchSha
+  }
+
+  if (candidateShas.includes(primaryTargetSha)) {
+    return primaryTargetSha
   }
 
   throw new Error(
@@ -392,12 +424,39 @@ export async function createPartialFixCommit(
   message: string,
 ): Promise<string> {
   const parent = (await gitStdout(cwd, ['rev-parse', `${fixSha}^`])).trim()
+  return writePathOverlayCommit(cwd, parent, fixSha, paths, message)
+}
+
+/**
+ * Builds a fixup commit parented on `targetSha` with `paths` taken from `fixSha`.
+ *
+ * Unlike `createPartialFixCommit`, the diff is against the fold target tree, so
+ * `git rebase` fixup after `pick target` applies even when `fix^..fix` does not
+ * match that early tree (stacked tip fixes, drifted call sites).
+ */
+export async function createBlobReplaceFixCommit(
+  cwd: string,
+  targetSha: string,
+  fixSha: string,
+  paths: string[],
+  message: string,
+): Promise<string> {
+  return writePathOverlayCommit(cwd, targetSha, fixSha, paths, message)
+}
+
+async function writePathOverlayCommit(
+  cwd: string,
+  parentSha: string,
+  blobSourceSha: string,
+  paths: string[],
+  message: string,
+): Promise<string> {
   const indexFile = path.join(os.tmpdir(), `branch-review-fixup-${randomUUID()}.index`)
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_INDEX_FILE: indexFile }
   try {
-    await gitStdout(cwd, ['read-tree', parent], env)
+    await gitStdout(cwd, ['read-tree', parentSha], env)
     for (const filePath of paths) {
-      const ls = await gitStdout(cwd, ['ls-tree', '-z', fixSha, '--', filePath])
+      const ls = await gitStdout(cwd, ['ls-tree', '-z', blobSourceSha, '--', filePath])
       if (ls.length === 0) {
         await gitStdout(cwd, ['update-index', '--force-remove', '--', filePath], env)
         continue
@@ -408,7 +467,7 @@ export async function createPartialFixCommit(
       const meta = tab >= 0 ? entry.slice(0, tab) : entry
       const [mode, , blob] = meta.split(/\s+/)
       if (!mode || !blob) {
-        throw new Error(`Could not read ${filePath} from ${fixSha.slice(0, 7)}`)
+        throw new Error(`Could not read ${filePath} from ${blobSourceSha.slice(0, 7)}`)
       }
       await gitStdout(
         cwd,
@@ -418,7 +477,7 @@ export async function createPartialFixCommit(
     }
     const tree = (await gitStdout(cwd, ['write-tree'], env)).trim()
     return (
-      await gitStdout(cwd, ['commit-tree', tree, '-p', parent, '-m', message])
+      await gitStdout(cwd, ['commit-tree', tree, '-p', parentSha, '-m', message])
     ).trim()
   } finally {
     await unlink(indexFile).catch(() => {})
@@ -434,9 +493,117 @@ export type SplitFixupsForFoldResult = {
   rebaseFixSubjects: Map<string, string>
 }
 
+type PathFoldPlan = {
+  targetSha: string
+  blobSourceSha: string
+  subject: string
+}
+
+/** Consecutive `fix(review):` runs. Mid-stack runs stay separate from tip stacks. */
+export function groupConsecutiveFixRuns(
+  commits: CommitSummary[],
+  fixTargetBySha: Map<string, string>,
+): CommitSummary[][] {
+  const runs: CommitSummary[][] = []
+  let current: CommitSummary[] = []
+  for (const commit of commits) {
+    if (fixTargetBySha.has(commit.sha)) {
+      current.push(commit)
+      continue
+    }
+    if (current.length > 0) {
+      runs.push(current)
+      current = []
+    }
+  }
+  if (current.length > 0) {
+    runs.push(current)
+  }
+  return runs
+}
+
+async function emitBlobReplaceFixupsForPathPlan(
+  cwd: string,
+  commits: CommitSummary[],
+  pathPlan: Map<string, PathFoldPlan>,
+  rebaseFixShas: Set<string>,
+  rebaseFixTargets: Map<string, string>,
+  rebaseFixSubjects: Map<string, string>,
+): Promise<void> {
+  if (pathPlan.size === 0) {
+    return
+  }
+
+  const index = indexBySha(commits)
+  const pathsByTarget = new Map<string, string[]>()
+  const subjectByTarget = new Map<string, string>()
+  const blobSourceByPath = new Map<string, string>()
+  for (const [filePath, plan] of pathPlan) {
+    const list = pathsByTarget.get(plan.targetSha) ?? []
+    list.push(filePath)
+    pathsByTarget.set(plan.targetSha, list)
+    subjectByTarget.set(plan.targetSha, plan.subject)
+    blobSourceByPath.set(filePath, plan.blobSourceSha)
+  }
+
+  const orderedTargets = [...pathsByTarget.keys()].sort(
+    (left, right) => (index.get(left) ?? 0) - (index.get(right) ?? 0),
+  )
+
+  for (const targetSha of orderedTargets) {
+    const paths = pathsByTarget.get(targetSha) ?? []
+    const subject = subjectByTarget.get(targetSha) ?? 'fix(review):'
+    const indexFile = path.join(os.tmpdir(), `branch-review-fixup-${randomUUID()}.index`)
+    const env: NodeJS.ProcessEnv = { ...process.env, GIT_INDEX_FILE: indexFile }
+    let partSha: string
+    try {
+      await gitStdout(cwd, ['read-tree', targetSha], env)
+      for (const filePath of paths) {
+        const blobSourceSha = blobSourceByPath.get(filePath)
+        if (!blobSourceSha) {
+          continue
+        }
+        const ls = await gitStdout(cwd, ['ls-tree', '-z', blobSourceSha, '--', filePath])
+        if (ls.length === 0) {
+          await gitStdout(cwd, ['update-index', '--force-remove', '--', filePath], env)
+          continue
+        }
+        const entry = ls.replace(/\0$/, '')
+        const tab = entry.indexOf('\t')
+        const meta = tab >= 0 ? entry.slice(0, tab) : entry
+        const [mode, , blob] = meta.split(/\s+/)
+        if (!mode || !blob) {
+          throw new Error(`Could not read ${filePath} from ${blobSourceSha.slice(0, 7)}`)
+        }
+        await gitStdout(
+          cwd,
+          ['update-index', '--add', '--cacheinfo', `${mode},${blob},${filePath}`],
+          env,
+        )
+      }
+      const tree = (await gitStdout(cwd, ['write-tree'], env)).trim()
+      partSha = (
+        await gitStdout(cwd, ['commit-tree', tree, '-p', targetSha, '-m', subject])
+      ).trim()
+    } finally {
+      await unlink(indexFile).catch(() => {})
+    }
+
+    rebaseFixShas.add(partSha)
+    rebaseFixTargets.set(partSha, targetSha)
+    rebaseFixSubjects.set(partSha, subject)
+  }
+}
+
 /**
  * When a review-fix commit touches files that only apply onto later branch
  * commits, replace it with one partial commit per fold target.
+ *
+ * Consecutive tip fixes that walk back to the same feature commit are
+ * coalesced: each path keeps the latest blob and the latest fold target, then
+ * one blob-replace fixup per target is emitted. Mid-stack fix runs (with
+ * feature commits after them) stay in their own coalesced group so later
+ * feature picks still see those edits in their parents.
  */
 export async function splitFixupsForFold(
   cwd: string,
@@ -444,48 +611,64 @@ export async function splitFixupsForFold(
   fixCommitShas: Set<string>,
   fixTargetBySha: Map<string, string>,
 ): Promise<SplitFixupsForFoldResult> {
+  const index = indexBySha(commits)
   const rebaseFixShas = new Set<string>()
   const rebaseFixTargets = new Map<string, string>()
   const rebaseFixSubjects = new Map<string, string>()
+  const runs = groupConsecutiveFixRuns(commits, fixTargetBySha)
 
-  for (const [fixSha, primaryTarget] of fixTargetBySha) {
-    const fix = commits.find((commit) => commit.sha === fixSha)
-    if (!fix) {
-      throw new Error(`Missing review fix commit ${fixSha.slice(0, 7)}`)
+  for (const run of runs) {
+    const pathPlan = new Map<string, PathFoldPlan>()
+
+    for (const commit of run) {
+      const primaryTarget = fixTargetBySha.get(commit.sha)!
+      const groups = await partitionFixPathsByTarget(
+        cwd,
+        commits,
+        fixCommitShas,
+        commit.sha,
+        primaryTarget,
+      )
+
+      if (groups.size === 0) {
+        rebaseFixShas.add(commit.sha)
+        rebaseFixTargets.set(commit.sha, primaryTarget)
+        continue
+      }
+
+      for (const [targetSha, paths] of groups) {
+        for (const filePath of paths) {
+          const previous = pathPlan.get(filePath)
+          const previousIndex = previous ? (index.get(previous.targetSha) ?? -1) : -1
+          const nextIndex = index.get(targetSha) ?? -1
+          const targetForPath = nextIndex >= previousIndex ? targetSha : previous!.targetSha
+          pathPlan.set(filePath, {
+            targetSha: targetForPath,
+            blobSourceSha: commit.sha,
+            subject: commit.subject,
+          })
+        }
+      }
     }
 
-    const groups = await partitionFixPathsByTarget(
+    if (pathPlan.size === 0) {
+      continue
+    }
+
+    await emitBlobReplaceFixupsForPathPlan(
       cwd,
       commits,
-      fixCommitShas,
-      fixSha,
-      primaryTarget,
+      pathPlan,
+      rebaseFixShas,
+      rebaseFixTargets,
+      rebaseFixSubjects,
     )
+  }
 
-    if (groups.size === 0) {
+  if (rebaseFixShas.size === 0) {
+    for (const [fixSha, primaryTarget] of fixTargetBySha) {
       rebaseFixShas.add(fixSha)
       rebaseFixTargets.set(fixSha, primaryTarget)
-      continue
-    }
-
-    if (groups.size === 1) {
-      const onlyTarget = groups.keys().next().value!
-      rebaseFixShas.add(fixSha)
-      rebaseFixTargets.set(fixSha, onlyTarget)
-      continue
-    }
-
-    const message = fix.body.trim() === '' ? fix.subject : `${fix.subject}\n\n${fix.body}`
-    const orderedTargets = [...groups.keys()].sort(
-      (left, right) =>
-        (indexBySha(commits).get(left) ?? 0) - (indexBySha(commits).get(right) ?? 0),
-    )
-    for (const target of orderedTargets) {
-      const paths = groups.get(target) ?? []
-      const partSha = await createPartialFixCommit(cwd, fixSha, paths, message)
-      rebaseFixShas.add(partSha)
-      rebaseFixTargets.set(partSha, target)
-      rebaseFixSubjects.set(partSha, fix.subject)
     }
   }
 

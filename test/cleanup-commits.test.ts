@@ -148,6 +148,115 @@ describe('cleanup commits', () => {
     ])
   })
 
+  it('resolvePathFoldTarget does not fold before a later feature commit that touches the same path', async () => {
+    const repoPath = await mkdtemp(path.join(tmpdir(), 'branch-review-last-touch-'))
+    try {
+      await git(repoPath, ['init', '--quiet', '--initial-branch=main'])
+      await writeFile(path.join(repoPath, 'view.ts'), 'export const settings = { a: 1 }\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'base'])
+
+      await git(repoPath, ['checkout', '--quiet', '-b', 'feat'])
+      await writeFile(path.join(repoPath, 'view.ts'), 'export const settings = { a: 1, b: 2 }\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'add b'])
+      const commit1 = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      await writeFile(path.join(repoPath, 'view.ts'), 'export const settings = { a: 1, b: 2, c: 3 }\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'add c'])
+      const commit2 = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      await writeFile(
+        path.join(repoPath, 'view.ts'),
+        'export const settings = { a: 1, b: 2, c: 3, required: true }\n',
+        'utf8',
+      )
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'fix(review): make required'])
+      const fixSha = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      const commits = [
+        commit(commit1, 'add b'),
+        commit(commit2, 'add c'),
+        commit(fixSha, 'fix(review): make required', 'Applies review comment C1'),
+      ]
+      const groups = await partitionFixPathsByTarget(
+        repoPath,
+        commits,
+        new Set([fixSha]),
+        fixSha,
+        commit1,
+      )
+
+      // Patch also applies onto commit1, but commit2 touched the file afterward.
+      assert.deepEqual([...groups.keys()], [commit2])
+      assert.deepEqual(groups.get(commit2), ['view.ts'])
+    } finally {
+      await rm(repoPath, { recursive: true, force: true })
+    }
+  })
+
+  it('splitFixupsForFold coalesces a tip stack into one blob-replace fixup per target', async () => {
+    const repoPath = await mkdtemp(path.join(tmpdir(), 'branch-review-coalesce-'))
+    try {
+      await git(repoPath, ['init', '--quiet', '--initial-branch=main'])
+      await writeFile(path.join(repoPath, 'view.ts'), 'export const settings = { a: 1 }\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'base'])
+
+      await git(repoPath, ['checkout', '--quiet', '-b', 'feat'])
+      await writeFile(path.join(repoPath, 'view.ts'), 'export const settings = { a: 1, b: 2 }\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'feat'])
+      const featSha = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      await writeFile(
+        path.join(repoPath, 'view.ts'),
+        'export const settings = { a: 1, b: 2, required: true }\n',
+        'utf8',
+      )
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'fix(review): required'])
+      const fix1 = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      await writeFile(
+        path.join(repoPath, 'view.ts'),
+        'export const settings = { a: 1, b: 2, required: true, defaults: {} }\n',
+        'utf8',
+      )
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'fix(review): defaults'])
+      const fix2 = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      const commits = [
+        commit(featSha, 'feat'),
+        commit(fix1, 'fix(review): required', 'Applies review comment C1'),
+        commit(fix2, 'fix(review): defaults', 'Applies review comment C2'),
+      ]
+      const split = await splitFixupsForFold(
+        repoPath,
+        commits,
+        new Set([fix1, fix2]),
+        new Map([
+          [fix1, featSha],
+          [fix2, featSha],
+        ]),
+      )
+
+      assert.equal(split.rebaseFixShas.size, 1)
+      assert.equal([...split.rebaseFixTargets.values()][0], featSha)
+      const partSha = [...split.rebaseFixShas][0]!
+      const blob = (
+        await git(repoPath, ['rev-parse', `${partSha}:view.ts`])
+      ).trim()
+      const tipBlob = (await git(repoPath, ['rev-parse', `${fix2}:view.ts`])).trim()
+      assert.equal(blob, tipBlob)
+    } finally {
+      await rm(repoPath, { recursive: true, force: true })
+    }
+  })
+
   it('partitionFixPathsByTarget sends early-commit hunks to the comment target and later call sites to later commits', async () => {
     const repoPath = await mkdtemp(path.join(tmpdir(), 'branch-review-split-'))
     try {
