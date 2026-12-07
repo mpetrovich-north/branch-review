@@ -1376,12 +1376,29 @@ function FileDiffSection({
   const highlighted: LineTokens[] | null = useHighlightedDiff(displayFile, commitSha)
   const [expanded, setExpanded] = useState(true)
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null)
+  const fileSectionRef = useRef<HTMLElement | null>(null)
+  const pinScrollOnCollapseRef = useRef(false)
 
   useEffect(() => {
     if (!focusCommentId || !fileCommentIds.includes(focusCommentId)) return
     setExpanded(true)
     scrollToCommentElement(focusCommentId)
   }, [focusCommentId, fileCommentIds])
+
+  // Sticky file headers leave scroll mid-page after collapse (section top is
+  // above the viewport). Pin back to this file's header before paint.
+  useLayoutEffect(() => {
+    if (expanded || !pinScrollOnCollapseRef.current) return
+    pinScrollOnCollapseRef.current = false
+    fileSectionRef.current?.scrollIntoView({ block: 'start' })
+  }, [expanded])
+
+  function toggleFileExpanded() {
+    setExpanded((prev) => {
+      if (prev) pinScrollOnCollapseRef.current = true
+      return !prev
+    })
+  }
 
   const [lineSelect, setLineSelect] = useState<{
     path: string
@@ -1535,6 +1552,7 @@ function FileDiffSection({
 
   return (
     <section
+      ref={fileSectionRef}
       id={fileAnchorId(file.path)}
       className={`diff-file${expanded ? '' : ' is-collapsed'}`}
       data-file-path={file.path}
@@ -1547,7 +1565,7 @@ function FileDiffSection({
             aria-expanded={expanded}
             aria-label={expanded ? 'Collapse file' : 'Expand file'}
             title={expanded ? 'Collapse file' : 'Expand file'}
-            onClick={() => setExpanded((prev) => !prev)}
+            onClick={toggleFileExpanded}
           >
             <svg
               className={`diff-file-toggle-icon${expanded ? '' : ' is-collapsed'}`}
