@@ -3,7 +3,11 @@ import { z } from 'zod'
 import { listCommitsNotInBase } from '../server/git.js'
 import { readActiveReview, updateComment } from '../server/review-store.js'
 import type { Comment } from '../server/schema.js'
-import { buildCommentContext, DEFAULT_CONTEXT_LINES } from './context.js'
+import {
+  buildCommentContext,
+  DEFAULT_CONTEXT_LINES,
+  formatFilesDiffText,
+} from './context.js'
 import {
   commentLocation,
   commentStatus,
@@ -218,6 +222,9 @@ export function createMcpServer(): McpServer {
           comment.body,
         ]
 
+        if (context.commitSubject) {
+          lines.push(`subject: ${context.commitSubject}`)
+        }
         if (context.file !== null) {
           lines.push('', `file status: ${context.file.status}`)
           if (context.file.oldPath !== null) {
@@ -226,13 +233,15 @@ export function createMcpServer(): McpServer {
         }
         if (context.hunk.length > 0) {
           lines.push('', 'diff context:', formatDiffLines(context.hunk))
+        } else if (comment.kind === 'commit' && context.files.length > 0) {
+          lines.push('', 'diff context:', formatFilesDiffText(context.files))
         } else if (context.commitMissing) {
           lines.push(
             '',
             `Commit ${shortSha(comment.commitSha)} is no longer in the repository, so there is no diff to show. ` +
               'It was probably rebased or amended after the comment was written. The comment body still applies.',
           )
-        } else if (comment.kind === 'line') {
+        } else if (comment.kind === 'line' || comment.kind === 'file') {
           lines.push(
             '',
             `${comment.path} is not part of commit ${shortSha(comment.commitSha)} any more, so there is no diff to show.`,

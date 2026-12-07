@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { getCommitDiff } from '../server/git.js'
-import { buildCommentContext, sliceHunk } from '../mcp/context.js'
+import {
+  buildCommentContext,
+  formatCommentContextText,
+  sliceHunk,
+} from '../mcp/context.js'
 import { formatDiffLines } from '../mcp/format.js'
 import type { Comment } from '../server/schema.js'
 import { createFixtureRepo, type Fixture } from './helpers.js'
@@ -78,17 +82,19 @@ describe('comment context', () => {
     assert.match(removed, /^\s+2 -/)
   })
 
-  test('file comments carry the file but no hunk', async () => {
+  test('file comments carry the whole file diff as the hunk', async () => {
     const context = await buildCommentContext(
       fixture.repoPath,
       lineComment({ kind: 'file', line: undefined, startLine: undefined, lineType: undefined }),
       3,
     )
     assert.equal(context.file?.path, 'calc.js')
-    assert.deepEqual(context.hunk, [])
+    assert.ok(context.hunk.length > 0)
+    assert.match(formatDiffLines(context.hunk), /sum = sum \+ item\.value/)
+    assert.ok(context.commitSubject)
   })
 
-  test('commit comments have no file context', async () => {
+  test('commit comments carry the full commit diff and subject', async () => {
     const context = await buildCommentContext(
       fixture.repoPath,
       {
@@ -102,6 +108,12 @@ describe('comment context', () => {
     )
     assert.equal(context.file, null)
     assert.deepEqual(context.hunk, [])
+    assert.ok(context.files.some((file) => file.path === 'calc.js'))
+    assert.ok(context.commitSubject)
+    const rendered = formatCommentContextText(context)
+    assert.match(rendered, new RegExp(`Commit: ${fixture.reviewSha}`))
+    assert.match(rendered, /Subject:/)
+    assert.match(rendered, /sum = sum \+ item\.value/)
   })
 
   test('a commit that was rebased away reports itself, without throwing', async () => {
@@ -113,6 +125,7 @@ describe('comment context', () => {
     assert.equal(context.commitMissing, true)
     assert.equal(context.file, null)
     assert.deepEqual(context.hunk, [])
+    assert.deepEqual(context.files, [])
   })
 
   test('a stale path yields no file and no hunk', async () => {
@@ -123,6 +136,7 @@ describe('comment context', () => {
     )
     assert.equal(context.file, null)
     assert.deepEqual(context.hunk, [])
+    assert.deepEqual(context.files, [])
     assert.equal(context.commitMissing, false, 'the commit exists; only the path is stale')
   })
 })

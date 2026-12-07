@@ -284,6 +284,22 @@ export type CommitDiffOptions = {
   oldPath?: string | null
 }
 
+/** Subject and body of one commit, or null when the SHA is missing. */
+export async function getCommitMessage(
+  repoPath: string,
+  sha: string,
+): Promise<{ subject: string; body: string } | null> {
+  try {
+    const out = await git(repoPath, ['show', '-s', '--format=%s%x00%b', sha])
+    const nul = out.indexOf('\0')
+    const subject = (nul >= 0 ? out.slice(0, nul) : out).trim()
+    const body = (nul >= 0 ? out.slice(nul + 1) : '').replace(/\n+$/, '')
+    return { subject, body }
+  } catch {
+    return null
+  }
+}
+
 export async function getCommitDiff(
   repoPath: string,
   sha: string,
