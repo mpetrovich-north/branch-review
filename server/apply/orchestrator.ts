@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { ulid } from 'ulid'
-import { buildCommentContext } from '../../mcp/context.js'
+import { buildCommentContext, formatCommentContextText } from '../../mcp/context.js'
 import { getRepoRoot } from '../git.js'
 import {
   isConfigReady,
@@ -198,8 +198,16 @@ async function runOneApply(
   const intent = classifyCommentIntentForApply(comment)
 
   try {
+    const ctx = await buildCommentContext(root, comment, 12)
+    const contextText = formatCommentContextText(ctx)
+
     if (intent === 'question') {
-      const answer = await runApplyDriver(driver, worktree, buildQuestionPrompt(comment), 'ask')
+      const answer = await runApplyDriver(
+        driver,
+        worktree,
+        buildQuestionPrompt(comment, contextText),
+        'ask',
+      )
       const trimmed = answer.trim()
       await mutateComments(repoPath, branch, base, (file) => {
         const index = file.comments.findIndex((c) => c.id === commentId)
@@ -222,12 +230,6 @@ async function runOneApply(
       })
       return
     }
-
-    const ctx = await buildCommentContext(root, comment, 12)
-    const contextText =
-      ctx.commitMissing || !ctx.file
-        ? '(Diff unavailable — follow the comment text.)'
-        : ctx.hunk.map((line) => line.content).join('\n')
 
     const startSha = await worktreeHeadSha(worktree)
     if (!resumeDirtyWorktree) {

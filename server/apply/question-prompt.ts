@@ -28,10 +28,11 @@ export function questionThreadMessages(comment: Comment): CommentReply[] {
   )
 }
 
-export function buildQuestionPrompt(comment: Comment): string {
+export function buildQuestionPrompt(comment: Comment, contextText: string): string {
   const lines = [
     'You are answering a code review question. Reply in 2–5 sentences.',
     'Do not edit any files.',
+    'Use the commit and diff context below. Do not claim you lack the diff.',
     '',
     '--- Original comment ---',
     comment.body,
@@ -42,7 +43,13 @@ export function buildQuestionPrompt(comment: Comment): string {
     lines.push('', `--- ${label} ---`, reply.body)
   }
 
-  lines.push('', 'Answer the most recent reviewer message in the thread.')
+  lines.push(
+    '',
+    'Answer the most recent reviewer message in the thread.',
+    '',
+    '--- Commit and diff context ---',
+    contextText,
+  )
   return lines.join('\n')
 }
 
@@ -93,7 +100,7 @@ export function buildFixPrompt(
     '--- Instruction to apply (required) ---',
     instruction,
     '',
-    '--- Diff context ---',
+    '--- Commit and diff context ---',
     contextText,
   )
   return lines.join('\n')
