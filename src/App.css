@@ -2284,6 +2284,23 @@ pre,
   min-width: 0;
 }
 
+.comment-header-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+/* Same width collapsed and expanded so the label does not shift. Caret ink
+   stays left-aligned with the body text below. */
+.comment-header-start .comment-expand-btn {
+  width: 0.75rem;
+  height: 0.75rem;
+  padding: 0;
+  align-self: center;
+  justify-content: flex-start;
+}
+
 .comment-header-label {
   min-width: 0;
   overflow: hidden;
@@ -2346,30 +2363,29 @@ pre,
 }
 
 .comment-chevron-wrap {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   width: 0.75rem;
   height: 0.75rem;
-  transform: rotate(0deg);
-  transform-origin: center center;
-  transition: transform 0.12s ease;
+  flex: 0 0 auto;
 }
 
-.comment-chevron-wrap.is-open {
-  transform: rotate(90deg);
-}
-
+/* Border triangle: left edge stays at x=0 collapsed (▸) and expanded (▾). */
 .comment-chevron {
   display: block;
   box-sizing: border-box;
-  width: 0.38rem;
-  height: 0.38rem;
+  width: 0;
+  height: 0;
   margin: 0;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(-45deg);
-  transform-origin: center center;
+  border-style: solid;
+  border-width: 0.2rem 0 0.2rem 0.32rem;
+  border-color: transparent transparent transparent currentColor;
+}
+
+.comment-chevron-wrap.is-open .comment-chevron {
+  border-width: 0.32rem 0.2rem 0 0.2rem;
+  border-color: currentColor transparent transparent transparent;
 }
 
 .comment-icon-btn {

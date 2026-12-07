@@ -779,7 +779,7 @@ function EditableComment({
     'comment-thread',
     editing ? 'is-editing' : '',
     resolved ? 'is-resolved' : '',
-    resolved && !expanded ? 'is-collapsed' : '',
+    !expanded ? 'is-collapsed' : '',
     dispatched && !resolved ? 'is-dispatched' : '',
     applyState === 'pending' ? 'is-auto-pending' : '',
     applyState === 'paused' ? 'is-auto-paused' : '',
@@ -798,11 +798,29 @@ function EditableComment({
     >
       <div className="comment-view" aria-hidden={editing || undefined}>
         <div className="comment-header">
-          {resolved && !expanded ? (
-            <span className="comment-header-label comment-resolved-heading">Resolved</span>
-          ) : (
-            <span className="comment-header-label">You</span>
-          )}
+          <div className="comment-header-start">
+            <button
+              type="button"
+              className="comment-icon-btn comment-expand-btn"
+              title={expanded ? 'Collapse thread' : 'Expand thread'}
+              aria-label={expanded ? 'Collapse thread' : 'Expand thread'}
+              aria-expanded={expanded}
+              disabled={busy || editing}
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              <span
+                className={`comment-chevron-wrap${expanded ? ' is-open' : ''}`}
+                aria-hidden="true"
+              >
+                <span className="comment-chevron" />
+              </span>
+            </button>
+            {resolved ? (
+              <span className="comment-header-label comment-resolved-heading">Resolved</span>
+            ) : (
+              <span className="comment-header-label">You</span>
+            )}
+          </div>
           <div className="comment-view-actions">
             {resolved ? (
               <span className="comment-icon-slot" aria-hidden="true" />
@@ -877,22 +895,7 @@ function EditableComment({
               {resolved ? <UndoIcon /> : <CheckIcon />}
             </button>
             {resolved ? (
-              <button
-                type="button"
-                className="comment-icon-btn comment-expand-btn"
-                title={expanded ? 'Collapse resolved comment' : 'Expand resolved comment'}
-                aria-label={expanded ? 'Collapse resolved comment' : 'Expand resolved comment'}
-                aria-expanded={expanded}
-                disabled={busy || editing}
-                onClick={() => setExpanded((prev) => !prev)}
-              >
-                <span
-                  className={`comment-chevron-wrap${expanded ? ' is-open' : ''}`}
-                  aria-hidden="true"
-                >
-                  <span className="comment-chevron" />
-                </span>
-              </button>
+              <span className="comment-icon-slot" aria-hidden="true" />
             ) : (
               <button
                 type="button"
@@ -910,7 +913,7 @@ function EditableComment({
             )}
           </div>
         </div>
-        {resolved && !expanded ? (
+        {!expanded ? (
           <button
             type="button"
             className="comment-body-hit comment-resolved-summary"
@@ -929,7 +932,7 @@ function EditableComment({
             {comment.body}
           </button>
         )}
-        {!resolved || expanded ? (
+        {expanded ? (
           <>
             {comment.applyError ? (
               <p className="comment-apply-error" role="alert">
