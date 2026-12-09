@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { getRepoRoot } from '../git.js'
+import { getRepoRoot, resolveForkPoint } from '../git.js'
 import {
   listCommitsNotInBase,
   resolveCommitish,
@@ -921,7 +921,7 @@ async function applyReviewFixesLocked(
   if (isReviewPublishGitCwd(root, gitCwd)) {
     await syncWorktreeToBranch(gitCwd, reviewBranch, root)
   }
-  const baseSha = await resolveCommitish(gitCwd, baseBranch)
+  const baseSha = await resolveForkPoint(gitCwd, baseBranch, reviewBranch)
 
   // Auto-apply may change call sites in later commits while the comment sits on
   // an earlier one. Split those fix commits per path so fixup does not conflict.

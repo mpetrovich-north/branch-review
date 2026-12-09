@@ -9,6 +9,7 @@ import {
   getRepoRoot,
   listCommitsNotInBase,
   resolveCommitish,
+  resolveForkPoint,
   type CommitSummary,
 } from '../git.js'
 import { isConfigReady, mutateComments, readComments, readConfig } from '../review-store.js'
@@ -547,7 +548,7 @@ export async function planOpenComments(
   const openIds = open.map((comment) => comment.id)
   const commentsById = new Map(open.map((comment) => [comment.id, comment]))
   const oldTip = await resolveCommitish(root, reviewBranch)
-  const baseSha = await resolveCommitish(root, baseBranch)
+  const baseSha = await resolveForkPoint(root, baseBranch, reviewBranch)
   const commitsBefore = await listCommitsNotInBase(root, baseBranch, reviewBranch)
   const driver = await resolveApplyDriver(config.autoApplyDriver)
 

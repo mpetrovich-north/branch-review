@@ -90,6 +90,17 @@ export async function resolveCommitish(repoPath: string, name: string): Promise<
   }
 }
 
+/** Returns the commit where `reviewRef` forked from `baseBranch`, so a rebase keeps the base fixed. */
+export async function resolveForkPoint(
+  repoPath: string,
+  baseBranch: string,
+  reviewRef: string,
+): Promise<string> {
+  const baseTip = await resolveCommitish(repoPath, baseBranch)
+  const reviewTip = await resolveCommitish(repoPath, reviewRef)
+  return (await git(repoPath, ['merge-base', baseTip, reviewTip])).trim()
+}
+
 /**
  * Finds a local branch whose tip matches `tipSha`.
  * When several match, prefers the name closest to `preferredName`.
