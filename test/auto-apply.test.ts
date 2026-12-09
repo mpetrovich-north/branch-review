@@ -5,6 +5,7 @@ import { describe, test } from 'node:test'
 import { tickRepo } from '../server/apply/orchestrator.js'
 import {
   addComment,
+  addCommentReply,
   readComments,
   updateComment,
   writeConfig,
@@ -124,6 +125,45 @@ describe('tickRepo', () => {
       assert.ok(!argLines.includes('--force'))
       assert.match(prompt, /Commit and diff context/)
       assert.match(prompt, /sum = sum \+ item\.value/)
+    } finally {
+      await bin.cleanup()
+      await fixture.cleanup()
+    }
+  })
+
+  test('when a question thread gets a clarifying follow-up then the cli stays in ask mode without committing', async () => {
+    const fixture = await createFixtureRepo()
+    const bin = await createFakeBin({
+      'cursor-agent': 'printf "%s\\n" "$@" > "$RECORD"\necho "It removes whitespace from JSON output."',
+    })
+    const record = path.join(fixture.repoPath, '..', `record-${path.basename(fixture.repoPath)}.txt`)
+    try {
+      const id = await seedSentComment(fixture, { autoApplyDriver: 'cursor' }, 'What does this do?')
+      await withEnv(
+        { ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}`, RECORD: record },
+        () => tickRepo(fixture.repoPath),
+      )
+
+      await addCommentReply(fixture.repoPath, 'feat/sum', 'main', id, {
+        body: 'I meant specifically the loop line',
+      })
+      await withEnv(
+        { ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}`, RECORD: record },
+        () => tickRepo(fixture.repoPath),
+      )
+
+      const comment = await readOne(fixture, id)
+      const tipAfter = (await git(fixture.repoPath, ['rev-parse', 'feat/sum'])).trim()
+      const recorded = await readFile(record, 'utf8')
+      const argLines = recorded.trim().split('\n')
+      const agentReplies = (comment.replies ?? []).filter((reply) => reply.role === 'agent')
+      assert.equal(tipAfter, fixture.reviewSha)
+      assert.equal(comment.applyCommitSha, undefined)
+      assert.equal(comment.resolved, true)
+      assert.equal(agentReplies.length, 2)
+      assert.ok(argLines.includes('--mode'))
+      assert.ok(argLines.includes('ask'))
+      assert.ok(!argLines.includes('--force'))
     } finally {
       await bin.cleanup()
       await fixture.cleanup()

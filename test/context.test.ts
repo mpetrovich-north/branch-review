@@ -61,11 +61,15 @@ describe('comment context', () => {
   })
 
   test('builds context for a line comment', async () => {
-    const context = await buildCommentContext(fixture.repoPath, lineComment(), 3)
+    const comment = lineComment({ snippet: '    sum = sum + item.value' })
+    const context = await buildCommentContext(fixture.repoPath, comment, 3)
     assert.equal(context.file?.path, 'calc.js')
     assert.ok(context.hunk.length >= 2)
     const rendered = formatDiffLines(context.hunk)
     assert.match(rendered, /sum = sum \+ item\.value/)
+    const promptContext = formatCommentContextText(context)
+    assert.match(promptContext, /Location: calc\.js:3-4 \(added\)/)
+    assert.match(promptContext, /Commented line: sum = sum \+ item\.value/)
   })
 
   test('numbers each diff line with its marker and line number', async () => {

@@ -5,7 +5,7 @@ import {
   type DiffLine,
 } from '../server/git.js'
 import type { Comment, LineType } from '../server/schema.js'
-import { formatDiffLines, shortSha } from './format.js'
+import { commentLocation, formatDiffLines, shortSha } from './format.js'
 
 export const DEFAULT_CONTEXT_LINES = 12
 
@@ -110,6 +110,10 @@ export function formatCommentContextText(context: CommentContext): string {
   const header: string[] = [`Commit: ${comment.commitSha}`]
   if (context.commitSubject) {
     header.push(`Subject: ${context.commitSubject}`)
+  }
+  header.push(`Location: ${commentLocation(comment)}`)
+  if (comment.kind === 'line' && comment.snippet) {
+    header.push(`Commented line: ${comment.snippet.trim()}`)
   }
   if (context.commitBody) {
     header.push('', context.commitBody)
