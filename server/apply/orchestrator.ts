@@ -284,9 +284,18 @@ async function runOneApply(
         return
       }
       const current = file.comments[index]!
+      const now = new Date().toISOString()
+      const shortSha = reviewCommitSha.slice(0, 7)
+      const agentReply = {
+        id: ulid(),
+        role: 'agent' as const,
+        body: `Applied in commit ${shortSha}.`,
+        createdAt: now,
+      }
+      current.replies = [...(current.replies ?? []), agentReply]
       current.applyCommitSha = reviewCommitSha
       current.resolved = true
-      current.resolvedAt = new Date().toISOString()
+      current.resolvedAt = now
       delete current.applyingAt
       delete current.applyError
     })

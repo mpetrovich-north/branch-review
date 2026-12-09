@@ -6,7 +6,7 @@ function sortRepliesChronologically(replies: CommentReply[]): CommentReply[] {
   )
 }
 
-/** Follow-up messages after the opening comment body (includes legacy agentReply). */
+/** Follow-up messages after the opening comment body (includes legacy agentReply and applyCommitSha). */
 export function commentThreadReplies(comment: Comment): CommentReply[] {
   const replies = [...(comment.replies ?? [])]
   if (comment.agentReply) {
@@ -22,5 +22,20 @@ export function commentThreadReplies(comment: Comment): CommentReply[] {
       })
     }
   }
-  return sortRepliesChronologically(replies)
+  if (comment.applyCommitSha) {
+    const shortSha = comment.applyCommitSha.slice(0, 7)
+    const hasApplyReply = replies.some(
+      (reply) => reply.role === 'agent' && reply.body.includes(shortSha),
+    )
+    if (!hasApplyReply) {
+      replies.push({
+        id: 'legacy-apply-commit',
+        role: 'agent',
+        body: `Applied in commit ${shortSha}.`,
+        createdAt: comment.resolvedAt ?? comment.createdAt,
+      })
+    }
+  }
+  const sorted = sortRepliesChronologically(replies)
+  return sorted
 }

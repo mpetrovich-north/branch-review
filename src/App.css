@@ -2555,12 +2555,6 @@ pre,
   border-top: 1px solid var(--border-subtle);
 }
 
-.comment-apply-commit {
-  margin: 0.5rem 0 0;
-  font: inherit;
-  opacity: 0.92;
-}
-
 .comment-apply-commit-link {
   color: inherit;
   text-decoration: underline;

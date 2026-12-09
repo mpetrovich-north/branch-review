@@ -13,6 +13,7 @@ import {
 } from 'react'
 import type {
   Comment,
+  CommentReply,
   CommentsFile,
   CommitSummary,
   DiffFile,
@@ -651,6 +652,41 @@ function commentPreview(body: string): string {
   return firstLine.length > 120 ? `${firstLine.slice(0, 117)}…` : firstLine
 }
 
+function renderReplyBody(comment: Comment, reply: CommentReply) {
+  if (reply.role === 'agent' && comment.applyCommitSha) {
+    const shortSha = comment.applyCommitSha.slice(0, 7)
+    const shaIndex = reply.body.indexOf(shortSha)
+    if (shaIndex !== -1) {
+      const before = reply.body.slice(0, shaIndex)
+      const after = reply.body.slice(shaIndex + shortSha.length)
+      const href = applyCommitViewHref(comment, comment.applyCommitSha)
+      return (
+        <>
+          {before}
+          {href ? (
+            <a
+              className="comment-apply-commit-link"
+              href={href}
+              title={comment.applyCommitSha}
+              onClick={(e) => {
+                e.preventDefault()
+                window.history.pushState(null, '', href)
+                window.dispatchEvent(new PopStateEvent('popstate'))
+              }}
+            >
+              <code>{shortSha}</code>
+            </a>
+          ) : (
+            <code>{shortSha}</code>
+          )}
+          {after}
+        </>
+      )
+    }
+  }
+  return reply.body
+}
+
 function applyCommitViewHref(comment: Comment, applyCommitSha: string): string | null {
   const view = parseViewUrl()
   if (!view.repoName || !view.reviewBranch || !view.baseBranch) {
@@ -939,32 +975,6 @@ function EditableComment({
                 {comment.applyError}
               </p>
             ) : null}
-            {comment.applyCommitSha ? (() => {
-              const shortSha = comment.applyCommitSha.slice(0, 7)
-              const href = applyCommitViewHref(comment, comment.applyCommitSha)
-              return (
-                <p className="comment-apply-commit">
-                  Applied in commit{' '}
-                  {href ? (
-                    <a
-                      className="comment-apply-commit-link"
-                      href={href}
-                      title={comment.applyCommitSha}
-                      onClick={(e) => {
-                        if (!href) return
-                        e.preventDefault()
-                        window.history.pushState(null, '', href)
-                        window.dispatchEvent(new PopStateEvent('popstate'))
-                      }}
-                    >
-                      <code>{shortSha}</code>
-                    </a>
-                  ) : (
-                    <code>{shortSha}</code>
-                  )}
-                </p>
-              )
-            })() : null}
             {threadReplies.length > 0 ? (
               <ul className="comment-replies" aria-label="Replies">
                 {threadReplies.map((reply) => (
@@ -1000,19 +1010,21 @@ function EditableComment({
                             <EditIcon />
                           </button>
                         ) : null}
-                        <button
-                          type="button"
-                          className="comment-icon-btn comment-delete-btn comment-reply-delete"
-                          title="Delete reply"
-                          aria-label="Delete reply"
-                          disabled={busy || editingReplyId === reply.id}
-                          onClick={() => {
-                            if (!window.confirm('Delete this reply?')) return
-                            void onDeleteReply(comment.id, reply.id)
-                          }}
-                        >
-                          <TrashIcon />
-                        </button>
+                        {reply.id !== 'legacy-apply-commit' ? (
+                          <button
+                            type="button"
+                            className="comment-icon-btn comment-delete-btn comment-reply-delete"
+                            title="Delete reply"
+                            aria-label="Delete reply"
+                            disabled={busy || editingReplyId === reply.id}
+                            onClick={() => {
+                              if (!window.confirm('Delete this reply?')) return
+                              void onDeleteReply(comment.id, reply.id)
+                            }}
+                          >
+                            <TrashIcon />
+                          </button>
+                        ) : null}
                       </div>
                     </div>
                     {editingReplyId === reply.id ? (
@@ -1052,7 +1064,7 @@ function EditableComment({
                         </div>
                       </div>
                     ) : (
-                      <p className="comment-reply-body">{reply.body}</p>
+                      <p className="comment-reply-body">{renderReplyBody(comment, reply)}</p>
                     )}
                   </li>
                 ))}

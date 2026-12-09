@@ -88,6 +88,10 @@ describe('tickRepo', () => {
       assert.equal(comment.resolved, true)
       assert.ok(comment.applyCommitSha)
       assert.equal(comment.applyError, undefined)
+      const shortSha = comment.applyCommitSha.slice(0, 7)
+      assert.equal(comment.replies?.length, 1)
+      assert.equal(comment.replies?.[0]?.role, 'agent')
+      assert.equal(comment.replies?.[0]?.body, `Applied in commit ${shortSha}.`)
       assert.match(tipSubject, /^fix\(review\): Rename sum to total/)
       assert.match(tipSource, /applied by the agent/)
     } finally {
