@@ -360,8 +360,13 @@ export async function addComment(
         body: data.body,
         createdAt: new Date().toISOString(),
       }
-      if (data.startLine !== undefined && data.startLine !== data.line) {
+      const isCrossType =
+        data.startLineType !== undefined && data.startLineType !== data.lineType
+      if (data.startLine !== undefined && (data.startLine !== data.line || isCrossType)) {
         comment.startLine = data.startLine
+        if (isCrossType) {
+          comment.startLineType = data.startLineType
+        }
       }
       const snippet = normalizeSnippet(data.snippet)
       if (snippet !== undefined) {

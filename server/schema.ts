@@ -2,6 +2,24 @@ import { z } from 'zod'
 
 export const lineTypeSchema = z.enum(['added', 'removed', 'unchanged'])
 
+function lineSide(lineType: z.infer<typeof lineTypeSchema>): 'old' | 'new' {
+  const side = lineType === 'removed' ? 'old' : 'new'
+  return side
+}
+
+function isValidLineRange(value: {
+  line: number
+  startLine?: number
+  lineType: z.infer<typeof lineTypeSchema>
+  startLineType?: z.infer<typeof lineTypeSchema>
+}): boolean {
+  if (value.startLine === undefined) return true
+  const startType = value.startLineType ?? value.lineType
+  if (lineSide(startType) !== lineSide(value.lineType)) return true
+  const ordered = value.startLine <= value.line
+  return ordered
+}
+
 const commentResolvedFields = {
   /** When true, comment stays on disk but is treated as done. Omit or false = open. */
   resolved: z.boolean().optional(),
@@ -46,6 +64,8 @@ export const lineCommentSchema = z
     line: z.number().int().positive(),
     /** First line of a multi-line range; omit for a single-line comment. */
     startLine: z.number().int().positive().optional(),
+    /** Line type of `startLine` when the range spans mixed line types. */
+    startLineType: lineTypeSchema.optional(),
     lineType: lineTypeSchema,
     snippet: z.string().optional(),
     body: z.string().min(1),
@@ -54,7 +74,7 @@ export const lineCommentSchema = z
     ...commentDispatchFields,
     ...commentAutoApplyFields,
   })
-  .refine((value) => value.startLine === undefined || value.startLine <= value.line, {
+  .refine(isValidLineRange, {
     message: 'startLine must be <= line',
     path: ['startLine'],
   })
@@ -148,11 +168,12 @@ export const createLineCommentSchema = z
     path: z.string().min(1),
     line: z.number().int().positive(),
     startLine: z.number().int().positive().optional(),
+    startLineType: lineTypeSchema.optional(),
     lineType: lineTypeSchema,
     snippet: z.string().optional(),
     body: z.string().min(1),
   })
-  .refine((value) => value.startLine === undefined || value.startLine <= value.line, {
+  .refine(isValidLineRange, {
     message: 'startLine must be <= line',
     path: ['startLine'],
   })

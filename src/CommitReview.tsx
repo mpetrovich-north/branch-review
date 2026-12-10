@@ -61,8 +61,9 @@ import {
   CommitIcon,
   EditIcon,
   FileIcon,
-  PauseIcon,
   FolderIcon,
+  PauseIcon,
+  PlusIcon,
   SpinnerIcon,
   StatusIcon,
   TrashIcon,
@@ -463,6 +464,20 @@ function EditableCommitText({
   )
 }
 
+type DraftLine = {
+  path: string
+  /** First line of the selection (inclusive). */
+  startLine: number
+  /** Line type of `startLine`. */
+  startLineType: LineType
+  /** Last line of the selection (inclusive). */
+  line: number
+  /** Display index of the last selected row (compose box anchors here). */
+  anchorIdx: number
+  lineType: LineType
+  snippet: string
+}
+
 function lineNumberFor(line: DiffFile['lines'][number]): number | null {
   if (line.type === 'removed') return line.oldLine
   if (line.type === 'added' || line.type === 'unchanged') return line.newLine
@@ -485,26 +500,55 @@ function isCommentableLine(
   return line.type === 'added' || line.type === 'removed' || line.type === 'unchanged'
 }
 
+function matchesLineEndpoint(
+  line: DiffFile['lines'][number] | undefined,
+  targetType: LineType,
+  targetLineNo: number,
+): boolean {
+  if (!line || !isCommentableLine(line) || line.type !== targetType) return false
+  const lineNo = lineNumberFor(line)
+  return lineNo === targetLineNo
+}
+
+function isHiddenHunkHeader(line: DiffFile['lines'][number]): boolean {
+  return line.type === 'meta' && line.content.startsWith('@@')
+}
+
 /**
  * Farthest display index from `anchorIdx` toward `targetIdx` that stays a
- * contiguous run of the same commentable `lineType` (no meta / other sides).
+ * contiguous run of commentable lines (may span unchanged, removed, and added).
  */
 function contiguousRangeEnd(
   lines: DiffFile['lines'],
   anchorIdx: number,
   targetIdx: number,
-  lineType: LineType,
 ): number {
   if (targetIdx === anchorIdx) return anchorIdx
   const step = targetIdx > anchorIdx ? 1 : -1
   let end = anchorIdx
   for (let i = anchorIdx + step; step > 0 ? i <= targetIdx : i >= targetIdx; i += step) {
     const line = lines[i]
-    if (!line || !isCommentableLine(line) || line.type !== lineType) break
+    if (!line) break
+    if (isHiddenHunkHeader(line)) continue
+    if (!isCommentableLine(line)) break
     if (lineNumberFor(line) === null) break
     end = i
   }
   return end
+}
+
+function formatDraftRangeLabel(draft: DraftLine): string {
+  const isSingleLine =
+    draft.startLine === draft.line && draft.startLineType === draft.lineType
+  if (isSingleLine) return 'Comment on this line'
+  const startSide = draft.startLineType === 'removed' ? 'L' : 'R'
+  const endSide = draft.lineType === 'removed' ? 'L' : 'R'
+  if (startSide !== endSide) {
+    const crossLabel = `Comment on lines ${startSide}${draft.startLine}–${endSide}${draft.line}`
+    return crossLabel
+  }
+  const sameSideLabel = `Comment on lines ${draft.startLine}–${draft.line}`
+  return sameSideLabel
 }
 
 function rangeSnippet(lines: DiffFile['lines'], startIdx: number, endIdx: number): string {
@@ -583,8 +627,13 @@ function isCommentAnchorRow(
   lines: DiffFile['lines'],
   idx: number,
 ): boolean {
+  if (comment.path !== filePath) return false
   const line = lines[idx]
-  if (!line || !isLineInCommentRange(comment, filePath, line)) return false
+  if (!line) return false
+  if (comment.startLineType !== undefined && comment.startLineType !== comment.lineType) {
+    return matchesLineEndpoint(line, comment.lineType, comment.line)
+  }
+  if (!isLineInCommentRange(comment, filePath, line)) return false
   for (let j = idx + 1; j < lines.length; j++) {
     const later = lines[j]
     if (!later || later.type === 'meta') continue
@@ -595,9 +644,39 @@ function isCommentAnchorRow(
   return true
 }
 
+function findDisplayRangeByEndpoints(
+  lines: DiffFile['lines'],
+  startType: LineType,
+  startNo: number,
+  endType: LineType,
+  endNo: number,
+): { lo: number; hi: number } | null {
+  let hi = -1
+  for (let i = 0; i < lines.length; i++) {
+    if (matchesLineEndpoint(lines[i], endType, endNo)) {
+      hi = i
+      break
+    }
+  }
+  if (hi < 0) return null
+  if (startType === endType && startNo === endNo) {
+    return { lo: hi, hi }
+  }
+  for (let i = hi - 1; i >= 0; i--) {
+    const row = lines[i]
+    if (!row) break
+    if (isHiddenHunkHeader(row)) continue
+    if (!isCommentableLine(row)) break
+    if (matchesLineEndpoint(row, startType, startNo)) {
+      return { lo: i, hi }
+    }
+  }
+  return { lo: hi, hi }
+}
+
 /**
- * Inclusive display-index span for a line comment: contiguous same-type rows
- * from the first in-range line through the anchor row.
+ * Inclusive display-index span for a line comment: contiguous rows from the
+ * first in-range line through the anchor row.
  */
 function commentDisplayRange(
   comment: LineComment,
@@ -605,6 +684,19 @@ function commentDisplayRange(
   lines: DiffFile['lines'],
 ): { lo: number; hi: number } | null {
   if (comment.path !== filePath) return null
+  const startType = comment.startLineType ?? comment.lineType
+  const startNo = commentStartLine(comment)
+  if (startType !== comment.lineType) {
+    const crossRange = findDisplayRangeByEndpoints(
+      lines,
+      startType,
+      startNo,
+      comment.lineType,
+      comment.line,
+    )
+    return crossRange
+  }
+
   let hi = -1
   for (let i = 0; i < lines.length; i++) {
     if (isCommentAnchorRow(comment, filePath, lines, i)) {
@@ -614,7 +706,6 @@ function commentDisplayRange(
   }
   if (hi < 0) return null
 
-  const startNo = commentStartLine(comment)
   const endNo = comment.line
   let lo = hi
   for (let i = hi - 1; i >= 0; i--) {
@@ -1314,29 +1405,12 @@ function FileDiffSection({
   dispatchingCommentIds: ReadonlySet<string>
   lineComments: LineComment[]
   fileComments: FileComment[]
-  draftLine: {
-    path: string
-    /** First line of the selection (inclusive). */
-    startLine: number
-    /** Last line of the selection (inclusive). */
-    line: number
-    /** Display index of the last selected row (compose box anchors here). */
-    anchorIdx: number
-    lineType: LineType
-    snippet: string
-  } | null
+  draftLine: DraftLine | null
   draftFilePath: string | null
   body: string
   busy: boolean
   setBody: (value: string) => void
-  onStartLineComment: (args: {
-    path: string
-    startLine: number
-    line: number
-    anchorIdx: number
-    lineType: LineType
-    snippet: string
-  }) => void
+  onStartLineComment: (args: DraftLine) => void
   onStartFileComment: (path: string) => void
   onSubmitLine: () => void
   onSubmitFile: () => void
@@ -1419,7 +1493,6 @@ function FileDiffSection({
     path: string
     anchorIdx: number
     endIdx: number
-    lineType: LineType
   } | null>(null)
   const lineSelectRef = useRef<typeof lineSelect>(null)
   const displayLinesRef = useRef(displayFile.lines)
@@ -1433,19 +1506,19 @@ function FileDiffSection({
     const lines = displayLinesRef.current
     const lo = Math.min(current.anchorIdx, current.endIdx)
     const hi = Math.max(current.anchorIdx, current.endIdx)
-    const startLine = lines[lo]
+    const startLineRow = lines[lo]
     const endLineRow = lines[hi]
     if (
-      !startLine ||
+      !startLineRow ||
       !endLineRow ||
-      !isCommentableLine(startLine) ||
+      !isCommentableLine(startLineRow) ||
       !isCommentableLine(endLineRow)
     ) {
       lineSelectRef.current = null
       setLineSelect(null)
       return
     }
-    const startNo = lineNumberFor(startLine)
+    const startNo = lineNumberFor(startLineRow)
     const endNo = lineNumberFor(endLineRow)
     if (startNo === null || endNo === null) {
       lineSelectRef.current = null
@@ -1454,10 +1527,11 @@ function FileDiffSection({
     }
     onStartLineCommentRef.current({
       path: current.path,
-      startLine: Math.min(startNo, endNo),
-      line: Math.max(startNo, endNo),
+      startLine: startNo,
+      startLineType: startLineRow.type,
+      line: endNo,
+      lineType: endLineRow.type,
       anchorIdx: hi,
-      lineType: current.lineType,
       snippet: rangeSnippet(lines, lo, hi),
     })
     lineSelectRef.current = null
@@ -1471,7 +1545,6 @@ function FileDiffSection({
       displayLinesRef.current,
       prev.anchorIdx,
       targetIdx,
-      prev.lineType,
     )
     if (endIdx === prev.endIdx) return
     const next = { ...prev, endIdx }
@@ -1481,7 +1554,6 @@ function FileDiffSection({
 
   function beginLineSelect(
     idx: number,
-    lineType: LineType,
     pointerId: number,
     target: HTMLElement,
   ) {
@@ -1489,7 +1561,6 @@ function FileDiffSection({
       path: file.path,
       anchorIdx: idx,
       endIdx: idx,
-      lineType,
     }
     lineSelectRef.current = initial
     setLineSelect(initial)
@@ -1555,8 +1626,16 @@ function FileDiffSection({
     lineSelect && lineSelect.path === file.path
       ? Math.max(lineSelect.anchorIdx, lineSelect.endIdx)
       : null
-  const multiLineDraft =
-    draftLine !== null && draftLine.path === file.path && draftLine.startLine !== draftLine.line
+  const draftDisplayRange =
+    draftLine !== null && draftLine.path === file.path
+      ? findDisplayRangeByEndpoints(
+          displayFile.lines,
+          draftLine.startLineType,
+          draftLine.startLine,
+          draftLine.lineType,
+          draftLine.line,
+        )
+      : null
   const hoveredComment =
     hoveredCommentId === null
       ? null
@@ -1807,52 +1886,80 @@ function FileDiffSection({
                 const related = lineComments.filter((c) =>
                   isCommentAnchorRow(c, file.path, displayFile.lines, idx),
                 )
-                const canComment = lineNo !== null
+                const canComment = lineNo !== null && isCommentableLine(line)
                 const inDragSelect =
                   selectLo !== null && selectHi !== null && idx >= selectLo && idx <= selectHi
+                const isRangeStart = selectLo !== null && idx === selectLo
+                const isRangeEnd = selectHi !== null && idx === selectHi
+                const isRangeMid =
+                  selectLo !== null && selectHi !== null && idx > selectLo && idx < selectHi
                 const inDraftRange =
-                  draftLine !== null &&
-                  draftLine.path === file.path &&
-                  draftLine.lineType === line.type &&
-                  lineNo !== null &&
-                  lineNo >= draftLine.startLine &&
-                  lineNo <= draftLine.line
+                  draftDisplayRange !== null &&
+                  idx >= draftDisplayRange.lo &&
+                  idx <= draftDisplayRange.hi
                 const inHoverRange =
                   hoveredDisplayRange !== null &&
                   idx >= hoveredDisplayRange.lo &&
                   idx <= hoveredDisplayRange.hi
                 const rangeHighlight = inDragSelect || inDraftRange
-                // Matched by line number, not row index: revealing lines above
-                // the box moves its row.
                 const showDraftCompose =
                   draftLine !== null &&
-                  draftLine.path === file.path &&
-                  draftLine.lineType === line.type &&
-                  lineNo === draftLine.line
+                  draftDisplayRange !== null &&
+                  idx === draftDisplayRange.hi
+
+                const lineClassName = [
+                  'diff-line',
+                  line.type,
+                  rangeHighlight ? 'is-line-range' : '',
+                  inDragSelect || inDraftRange ? 'is-line-selecting' : '',
+                  inDraftRange ? 'is-draft-range' : '',
+                  isRangeStart ? 'is-range-start' : '',
+                  isRangeMid ? 'is-range-mid' : '',
+                  isRangeEnd ? 'is-range-end' : '',
+                  inHoverRange ? 'is-line-hover' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')
 
                 return (
                   <div key={rowKey(line, idx)} className="diff-line-block">
-                    <div
-                      className={`diff-line ${line.type}${rangeHighlight ? ' is-line-range' : ''}${
-                        inDragSelect || inDraftRange ? ' is-line-selecting' : ''
-                      }${inHoverRange ? ' is-line-hover' : ''}`}
-                    >
+                    <div className={lineClassName} data-line-idx={idx}>
                       <span className="gutter gutter-old">{line.oldLine ?? ''}</span>
-                      <span className="gutter gutter-new">{line.newLine ?? ''}</span>
-                      <button
-                        type="button"
-                        className="line-body"
-                        disabled={!canComment}
-                        data-line-idx={idx}
-                        onPointerDown={(e) => {
-                          if (e.button !== 0) return
-                          if (lineNo === null || !isCommentableLine(line)) return
-                          e.preventDefault()
-                          beginLineSelect(idx, line.type, e.pointerId, e.currentTarget)
-                        }}
-                      >
+                      <span className="gutter gutter-new">
+                        {line.newLine ?? ''}
+                        {canComment ? (
+                          <button
+                            type="button"
+                            className="line-add-btn"
+                            aria-label={`Add comment on line ${lineNo}`}
+                            title="Add comment (drag to select range)"
+                            onPointerDown={(e) => {
+                              if (e.button !== 0) return
+                              e.preventDefault()
+                              e.stopPropagation()
+                              beginLineSelect(idx, e.pointerId, e.currentTarget)
+                            }}
+                            onClick={(e) => {
+                              // Pointer clicks are committed on pointerup; handle keyboard activation here.
+                              if (e.detail !== 0) return
+                              onStartLineComment({
+                                path: file.path,
+                                startLine: lineNo,
+                                startLineType: line.type,
+                                line: lineNo,
+                                lineType: line.type,
+                                anchorIdx: idx,
+                                snippet: line.content,
+                              })
+                            }}
+                          >
+                            <PlusIcon className="line-add-icon" />
+                          </button>
+                        ) : null}
+                      </span>
+                      <div className="line-body">
                         <LineCode content={line.content} tokens={highlighted?.[idx]} />
-                      </button>
+                      </div>
                     </div>
                     {related.map((c) => (
                       <EditableComment
@@ -1879,11 +1986,7 @@ function FileDiffSection({
                           <textarea
                             value={body}
                             onChange={(e) => setBody(e.target.value)}
-                            placeholder={
-                              multiLineDraft
-                                ? `Comment on lines ${draftLine.startLine}–${draftLine.line}`
-                                : 'Comment on this line'
-                            }
+                            placeholder={formatDraftRangeLabel(draftLine)}
                             rows={3}
                             autoFocus
                             onKeyDown={(e) => {
@@ -1984,14 +2087,7 @@ export function CommitReview({
     return files[0]?.path ?? ''
   })
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set())
-  const [draftLine, setDraftLine] = useState<{
-    path: string
-    startLine: number
-    line: number
-    anchorIdx: number
-    lineType: LineType
-    snippet: string
-  } | null>(null)
+  const [draftLine, setDraftLine] = useState<DraftLine | null>(null)
   const [draftCommit, setDraftCommit] = useState(false)
   const [draftFilePath, setDraftFilePath] = useState<string | null>(null)
   const [body, setBody] = useState('')
@@ -2382,8 +2478,12 @@ export function CommitReview({
         lineType: draftLine.lineType,
         body: body.trim(),
       }
-      if (draftLine.startLine !== draftLine.line) {
+      const isCrossType = draftLine.startLineType !== draftLine.lineType
+      if (draftLine.startLine !== draftLine.line || isCrossType) {
         payload.startLine = draftLine.startLine
+        if (isCrossType) {
+          payload.startLineType = draftLine.startLineType
+        }
       } else if (draftLine.snippet.includes('\n')) {
         // Multi-line snippet must always carry an explicit range start.
         const extra = draftLine.snippet.split('\n').length - 1

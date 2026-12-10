@@ -21,6 +21,14 @@ export function commentLocation(comment: Comment): string {
   if (comment.kind === 'file') {
     return `${comment.path} (whole file)`
   }
+  if (
+    comment.startLine !== undefined &&
+    comment.startLineType !== undefined &&
+    comment.startLineType !== comment.lineType
+  ) {
+    const location = `${comment.path}:${comment.startLine} (${comment.startLineType})-${comment.line} (${comment.lineType})`
+    return location
+  }
   const range =
     comment.startLine !== undefined && comment.startLine !== comment.line
       ? `${comment.startLine}-${comment.line}`

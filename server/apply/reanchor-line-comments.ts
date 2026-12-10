@@ -138,6 +138,9 @@ export async function reanchorLineCommentsOnCommits(
     const next: LineComment = { ...comment, ...patch }
     if (patch.startLine === undefined) {
       delete next.startLine
+      delete next.startLineType
+    } else if (comment.startLineType !== undefined && comment.startLineType !== comment.lineType) {
+      delete next.startLineType
     }
     patches.set(comment.id, next)
   }

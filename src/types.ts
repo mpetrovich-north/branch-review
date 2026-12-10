@@ -19,9 +19,16 @@ export type LineComment = {
   line: number
   /**
    * First line of a multi-line range (inclusive). Omit when the comment covers
-   * a single line. When set, must be <= `line` and share the same `lineType`.
+   * a single line. When `startLineType` is omitted, shares `lineType` and must
+   * be <= `line`.
    */
   startLine?: number
+  /**
+   * Line type of `startLine` when a multi-line range spans different line types
+   * (for example, `unchanged` or `removed` through `added`). Omit when it
+   * matches `lineType`.
+   */
+  startLineType?: LineType
   lineType: LineType
   snippet?: string
   body: string

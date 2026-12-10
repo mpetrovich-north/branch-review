@@ -61,7 +61,7 @@ See [AUTO_APPLY.md](AUTO_APPLY.md).
 
 `lineType` is `added` | `removed` | `unchanged`.
 
-`line` is the last line of the range (inclusive). The comment thread is shown under that line. Optional `startLine` is the first line (inclusive). Omit `startLine` for a single-line comment. When set, `startLine` must be `<= line`, and every line in the range shares the same `lineType` side.
+`line` is the last line of the range (inclusive). The comment thread is shown under that line. Optional `startLine` is the first line (inclusive). Omit `startLine` for a single-line comment. When a range spans different line types (for example, `unchanged` or `removed` through `added`), set `startLineType` to the line type of `startLine`. When `startLineType` is omitted or on the same side as `lineType`, `startLine` must be `<= line`.
 
 `snippet` is included when the covered line text is non-empty after trim; omitted for blank lines. For a multi-line range, `snippet` is the joined line texts (newline-separated).
 

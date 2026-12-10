@@ -59,6 +59,14 @@ export function openCommentsToApply(comments: Comment[]): Comment[] {
 
 function describeAnchor(comment: Comment): string {
   if (comment.kind === 'line') {
+    if (
+      comment.startLine !== undefined &&
+      comment.startLineType !== undefined &&
+      comment.startLineType !== comment.lineType
+    ) {
+      const label = `line comment on ${comment.path}:${comment.startLine} (${comment.startLineType})-${comment.line} (${comment.lineType})`
+      return label
+    }
     const start = comment.startLine === undefined ? '' : `${comment.startLine}-`
     return `line comment on ${comment.path}:${start}${comment.line}`
   }

@@ -132,6 +132,28 @@ describe('comment context', () => {
     assert.deepEqual(context.files, [])
   })
 
+  test('slices and formats a cross-type line range spanning unchanged, removed, and added lines', async () => {
+    const files = await getCommitDiff(fixture.repoPath, fixture.reviewSha)
+    const calc = files.find((f) => f.path === 'calc.js')
+    assert.ok(calc)
+
+    const crossComment = lineComment({
+      startLine: 1,
+      startLineType: 'unchanged',
+      line: 4,
+      lineType: 'added',
+    }) as Extract<Comment, { kind: 'line' }>
+    const hunk = sliceHunk(calc, crossComment, 0)
+    const types = new Set(hunk.map((line) => line.type))
+    assert.equal(types.has('unchanged'), true)
+    assert.equal(types.has('removed'), true)
+    assert.equal(types.has('added'), true)
+
+    const context = await buildCommentContext(fixture.repoPath, crossComment, 0)
+    const promptContext = formatCommentContextText(context)
+    assert.match(promptContext, /Location: calc\.js:1 \(unchanged\)-4 \(added\)/)
+  })
+
   test('a stale path yields no file and no hunk', async () => {
     const context = await buildCommentContext(
       fixture.repoPath,

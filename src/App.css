@@ -2019,7 +2019,7 @@ pre,
 
 .diff-line {
   display: grid;
-  grid-template-columns: 2.75rem 2.75rem max-content;
+  grid-template-columns: 2.75rem 3.05rem minmax(max-content, 1fr);
   width: max-content;
   min-width: 100%;
   box-sizing: border-box;
@@ -2042,6 +2042,98 @@ pre,
 
 .diff-line .gutter-new {
   left: 2.75rem;
+  padding-right: 0.75rem;
+}
+
+.diff-line:hover .gutter-new,
+.diff-line:focus-within .gutter-new,
+.diff-line.is-range-start .gutter-new,
+.diff-line.is-range-end .gutter-new {
+  z-index: 4;
+}
+
+.line-add-btn {
+  position: absolute;
+  right: -0.5625rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1.125rem;
+  height: 1.125rem;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--control);
+  color: #ffffff;
+  box-shadow: 0 1px 3px color-mix(in srgb, #000 32%, transparent);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 3;
+  transition:
+    opacity 0.08s ease,
+    transform 0.08s ease,
+    background-color 0.08s ease;
+}
+
+.line-add-icon {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+
+.unified-diff:not(.is-selecting-lines) .diff-line:hover .line-add-btn,
+.line-add-btn:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.line-add-btn:hover {
+  background: var(--control-hover);
+  transform: translateY(-50%) scale(1.08);
+}
+
+.line-add-btn:focus-visible {
+  outline: 2px solid var(--control-hover);
+  outline-offset: 1px;
+}
+
+.diff-line.is-range-start .line-add-btn,
+.diff-line.is-range-end .line-add-btn {
+  opacity: 1;
+  pointer-events: auto;
+  cursor: ns-resize;
+}
+
+.diff-line.is-range-start:not(.is-range-end) .gutter-new::after,
+.diff-line.is-range-mid .gutter-new::after,
+.diff-line.is-range-end:not(.is-range-start) .gutter-new::after,
+.diff-line.is-draft-range .gutter-new::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  width: 2px;
+  background: var(--control);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.diff-line.is-range-start:not(.is-range-end) .gutter-new::after {
+  top: 50%;
+  bottom: 0;
+}
+
+.diff-line.is-range-mid .gutter-new::after,
+.diff-line.is-draft-range .gutter-new::after {
+  top: 0;
+  bottom: 0;
+}
+
+.diff-line.is-range-end:not(.is-range-start) .gutter-new::after {
+  top: 0;
+  bottom: 50%;
 }
 
 .diff-line.added {
@@ -2070,7 +2162,7 @@ pre,
  * diff's own line numbers. The text is muted and has no syntax colors.
  */
 .diff-line.scope-row .line-code {
-  padding: 0 0.5rem;
+  padding: 0 0.5rem 0 0.85rem;
   color: var(--muted);
 }
 /*
@@ -2096,23 +2188,15 @@ pre,
 
 .line-body {
   display: block;
-  width: max-content;
+  width: 100%;
   min-width: 100%;
   border: 0;
   background: transparent;
   text-align: left;
-  padding: 0.1rem 0.5rem;
-  cursor: pointer;
+  padding: 0.1rem 0.5rem 0.1rem 0.9rem;
   color: inherit;
   box-sizing: border-box;
-}
-
-.line-body:disabled {
-  cursor: default;
-}
-
-.line-body:not(:disabled):hover {
-  background: color-mix(in srgb, var(--surface-muted) 80%, transparent);
+  user-select: text;
 }
 
 .unified-diff.is-selecting-lines {
@@ -2122,6 +2206,7 @@ pre,
 
 .unified-diff.is-selecting-lines .line-body {
   cursor: ns-resize;
+  user-select: none;
 }
 
 .diff-line.is-line-range .line-body,
@@ -2135,12 +2220,12 @@ pre,
 
 .diff-line.added.is-line-range .line-body,
 .diff-line.added.is-line-selecting .line-body {
-  background: color-mix(in srgb, var(--status-added) 22%, var(--added-bg));
+  background: color-mix(in srgb, var(--accent) 20%, var(--added-bg));
 }
 
 .diff-line.removed.is-line-range .line-body,
 .diff-line.removed.is-line-selecting .line-body {
-  background: color-mix(in srgb, var(--danger) 20%, var(--removed-bg));
+  background: color-mix(in srgb, var(--accent) 20%, var(--removed-bg));
 }
 
 .diff-line.is-line-hover .line-body {

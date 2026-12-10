@@ -60,6 +60,19 @@ export function FileIcon(props: IconProps) {
   )
 }
 
+export function PlusIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path
+        d="M8 3.25v9.5M3.25 8h9.5"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </Svg>
+  )
+}
+
 export function StatusAddedIcon(props: IconProps) {
   return (
     <Svg {...props} title={props.title ?? 'Added'}>

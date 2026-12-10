@@ -127,6 +127,61 @@ describe('dispatch flag', () => {
     assert.equal(updated?.replies?.length ?? 0, 0)
   })
 
+  test('stores a cross-type line range even when startLine >= line across old and new sides', async () => {
+    const file = await addComment(fixture.repoPath, 'feat/sum', 'main', {
+      kind: 'line',
+      commitSha: fixture.reviewSha,
+      path: 'calc.js',
+      startLine: 5,
+      startLineType: 'removed',
+      line: 3,
+      lineType: 'added',
+      body: 'This replacement drops the guard.',
+    })
+    const created = file.comments.at(-1)
+    assert.ok(created && created.kind === 'line')
+    assert.equal(created.startLine, 5)
+    assert.equal(created.startLineType, 'removed')
+    assert.equal(created.line, 3)
+    assert.equal(created.lineType, 'added')
+  })
+
+  test('keeps startLine when startLine equals line across different line types', async () => {
+    const file = await addComment(fixture.repoPath, 'feat/sum', 'main', {
+      kind: 'line',
+      commitSha: fixture.reviewSha,
+      path: 'calc.js',
+      startLine: 2,
+      startLineType: 'removed',
+      line: 2,
+      lineType: 'added',
+      body: 'Compare old and new line 2.',
+    })
+    const created = file.comments.at(-1)
+    assert.ok(created && created.kind === 'line')
+    assert.equal(created.startLine, 2)
+    assert.equal(created.startLineType, 'removed')
+    assert.equal(created.line, 2)
+    assert.equal(created.lineType, 'added')
+  })
+
+  test('rejects startLine > line when both endpoints are on the same side', async () => {
+    await assert.rejects(
+      () =>
+        addComment(fixture.repoPath, 'feat/sum', 'main', {
+          kind: 'line',
+          commitSha: fixture.reviewSha,
+          path: 'calc.js',
+          startLine: 5,
+          startLineType: 'unchanged',
+          line: 3,
+          lineType: 'added',
+          body: 'Inverted same-side range.',
+        }),
+      /startLine must be <= line/,
+    )
+  })
+
   test('readActiveReview rejects a repo with no config', async () => {
     const bare = await createFixtureRepo()
     try {

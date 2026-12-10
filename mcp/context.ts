@@ -67,19 +67,43 @@ export function sliceHunk(
   comment: Extract<Comment, { kind: 'line' }>,
   contextLines: number,
 ): DiffLine[] {
-  const side = sideOf(comment.lineType)
-  const start = comment.startLine ?? comment.line
-  const covered: number[] = []
+  const startType = comment.startLineType ?? comment.lineType
+  const startLine = comment.startLine ?? comment.line
+  const startSide = sideOf(startType)
+  const endSide = sideOf(comment.lineType)
 
-  file.lines.forEach((line, index) => {
-    const number = lineNumber(line, side)
-    if (number !== null && number >= start && number <= comment.line) {
-      covered.push(index)
+  let first: number | undefined
+  let last: number | undefined
+
+  if (startType !== comment.lineType) {
+    const startIdx = file.lines.findIndex(
+      (line) => line.type === startType && lineNumber(line, startSide) === startLine,
+    )
+    const endIdx = file.lines.findIndex(
+      (line) => line.type === comment.lineType && lineNumber(line, endSide) === comment.line,
+    )
+    if (startIdx !== -1 && endIdx !== -1) {
+      first = Math.min(startIdx, endIdx)
+      last = Math.max(startIdx, endIdx)
+    } else if (endIdx !== -1) {
+      first = endIdx
+      last = endIdx
+    } else if (startIdx !== -1) {
+      first = startIdx
+      last = startIdx
     }
-  })
+  } else {
+    const covered: number[] = []
+    file.lines.forEach((line, index) => {
+      const number = lineNumber(line, endSide)
+      if (number !== null && number >= startLine && number <= comment.line) {
+        covered.push(index)
+      }
+    })
+    first = covered[0]
+    last = covered[covered.length - 1]
+  }
 
-  const first = covered[0]
-  const last = covered[covered.length - 1]
   if (first === undefined || last === undefined) return []
 
   const from = Math.max(0, first - contextLines)
