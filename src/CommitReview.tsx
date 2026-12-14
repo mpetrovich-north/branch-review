@@ -2283,9 +2283,10 @@ export function CommitReview({
     if (!panel || !root) return
 
     const sync = () => {
+      // offsetHeight rounds up, which leaves a gap that shows the diff behind it.
       root.style.setProperty(
         '--commit-header-sticky-height',
-        `${panel.offsetHeight}px`,
+        `${Math.floor(panel.getBoundingClientRect().height)}px`,
       )
     }
     sync()
@@ -2301,7 +2302,7 @@ export function CommitReview({
     if (!panel || !root) return
     root.style.setProperty(
       '--commit-header-sticky-height',
-      `${panel.offsetHeight}px`,
+      `${Math.floor(panel.getBoundingClientRect().height)}px`,
     )
   }, [commitStuck])
 
