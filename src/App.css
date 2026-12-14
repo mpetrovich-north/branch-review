@@ -1187,7 +1187,10 @@ pre,
 /* Description left; comment on the right, capped so it does not span the row. */
 .commit-message-content:has(.commit-message-comments) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(14rem, 36rem);
+  /* The description gets its full 80 columns first. The comment takes the rest. */
+  grid-template-columns:
+    min(calc(80ch + 0.7rem + 2px), calc(100% - 14rem - 1.25rem))
+    minmax(14rem, 36rem);
 }
 
 .commit-message-prose {
