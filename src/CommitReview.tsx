@@ -953,9 +953,7 @@ function EditableComment({
             )}
           </div>
           <div className="comment-view-actions">
-            {resolved ? (
-              <span className="comment-icon-slot" aria-hidden="true" />
-            ) : (
+            {resolved ? null : (
               <button
                 type="button"
                 className="comment-icon-btn comment-edit-btn"
@@ -967,9 +965,7 @@ function EditableComment({
                 <EditIcon />
               </button>
             )}
-            {resolved ? (
-              <span className="comment-icon-slot" aria-hidden="true" />
-            ) : applyingActive && applyingReplyId === null ? (
+            {resolved ? null : applyingActive && applyingReplyId === null ? (
               <span
                 className="comment-icon-btn comment-apply-spinner"
                 title="Agent is processing this message"
@@ -1025,9 +1021,7 @@ function EditableComment({
             >
               {resolved ? <UndoIcon /> : <CheckIcon />}
             </button>
-            {resolved ? (
-              <span className="comment-icon-slot" aria-hidden="true" />
-            ) : (
+            {resolved ? null : (
               <button
                 type="button"
                 className="comment-icon-btn comment-delete-btn"
