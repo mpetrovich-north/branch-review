@@ -895,6 +895,11 @@ function EditableComment({
     setExpanded(true)
   }
 
+  function toggleExpanded() {
+    if (busy || editing) return
+    setExpanded((prev) => !prev)
+  }
+
   function beginEdit() {
     if (busy || resolved) return
     setDraft(comment.body)
@@ -925,7 +930,7 @@ function EditableComment({
     >
       <div className="comment-view" aria-hidden={editing || undefined}>
         <div className="comment-header">
-          <div className="comment-header-start">
+          <div className="comment-header-start" onClick={toggleExpanded}>
             <button
               type="button"
               className="comment-icon-btn comment-expand-btn"
@@ -933,7 +938,6 @@ function EditableComment({
               aria-label={expanded ? 'Collapse thread' : 'Expand thread'}
               aria-expanded={expanded}
               disabled={busy || editing}
-              onClick={() => setExpanded((prev) => !prev)}
             >
               <span
                 className={`comment-chevron-wrap${expanded ? ' is-open' : ''}`}

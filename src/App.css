@@ -2376,6 +2376,7 @@ pre,
   align-items: center;
   gap: 0.35rem;
   min-width: 0;
+  cursor: pointer;
 }
 
 /* Same width collapsed and expanded so the label does not shift. Caret ink
