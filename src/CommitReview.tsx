@@ -9,6 +9,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
   type RefObject,
 } from 'react'
 import type {
@@ -69,6 +70,7 @@ import {
   TrashIcon,
   UndoIcon,
 } from './icons'
+import { findIntraLineChanges, type ChangeRange } from './intraLineDiff'
 import { loadSource, useHighlightedDiff, type LineTokens } from './highlight'
 import {
   expandGaps,
@@ -583,25 +585,75 @@ function rowKey(line: DiffFile['lines'][number], idx: number): string {
 function LineCode({
   content,
   tokens,
+  changes,
 }: {
   content: string
   tokens: ThemedToken[] | null | undefined
+  changes: ChangeRange[] | undefined
 }) {
   if (!tokens) {
-    return <pre className="line-code">{content || ' '}</pre>
+    if (!changes) return <pre className="line-code">{content || ' '}</pre>
+    return <pre className="line-code">{renderSegments(splitAtChanges([{ content }], changes))}</pre>
   }
   if (tokens.length === 0) {
     return <pre className="line-code">{' '}</pre>
   }
-  return (
-    <pre className="line-code">
-      {tokens.map((token, i) => (
-        <span key={i} style={token.htmlStyle as CSSProperties | undefined}>
-          {token.content}
-        </span>
-      ))}
-    </pre>
-  )
+  return <pre className="line-code">{renderSegments(splitAtChanges(tokens, changes ?? []))}</pre>
+}
+
+type CodeSegment = { content: string; htmlStyle?: ThemedToken['htmlStyle']; changed: boolean }
+
+function renderSegments(segments: CodeSegment[]) {
+  const nodes: ReactNode[] = []
+  let changedRun: ReactNode[] = []
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i]
+    const span = (
+      <span key={i} style={segment.htmlStyle as CSSProperties | undefined}>
+        {segment.content}
+      </span>
+    )
+    if (segment.changed) {
+      changedRun.push(span)
+      if (segments[i + 1]?.changed) continue
+      nodes.push(
+        <mark key={`change-${i}`} className="word-change">
+          {changedRun}
+        </mark>,
+      )
+      changedRun = []
+    } else {
+      nodes.push(span)
+    }
+  }
+  return nodes
+}
+
+function splitAtChanges(
+  tokens: Array<{ content: string; htmlStyle?: ThemedToken['htmlStyle'] }>,
+  changes: ChangeRange[],
+): CodeSegment[] {
+  const segments: CodeSegment[] = []
+  let offset = 0
+  for (const token of tokens) {
+    const tokenEnd = offset + token.content.length
+    let cursor = offset
+    const addSegment = (from: number, to: number, changed: boolean) => {
+      const content = token.content.slice(from - offset, to - offset)
+      segments.push({ content, htmlStyle: token.htmlStyle, changed })
+    }
+    for (const change of changes) {
+      if (change.end <= cursor || change.start >= tokenEnd) continue
+      const start = Math.max(change.start, cursor)
+      const end = Math.min(change.end, tokenEnd)
+      if (start > cursor) addSegment(cursor, start, false)
+      addSegment(start, end, true)
+      cursor = end
+    }
+    if (cursor < tokenEnd) addSegment(cursor, tokenEnd, false)
+    offset = tokenEnd
+  }
+  return segments
 }
 
 function isLineInCommentRange(
@@ -1461,6 +1513,7 @@ function FileDiffSection({
   const diffStrategyHint =
     DIFF_STRATEGY_OPTIONS.find((option) => option.value === diffStrategy)?.hint ?? ''
   const highlighted: LineTokens[] | null = useHighlightedDiff(displayFile, commitSha)
+  const intraLineChanges = useMemo(() => findIntraLineChanges(displayFile.lines), [displayFile])
   const [expanded, setExpanded] = useState(true)
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null)
   const fileSectionRef = useRef<HTMLElement | null>(null)
@@ -1956,7 +2009,11 @@ function FileDiffSection({
                         ) : null}
                       </span>
                       <div className="line-body">
-                        <LineCode content={line.content} tokens={highlighted?.[idx]} />
+                        <LineCode
+                          content={line.content}
+                          tokens={highlighted?.[idx]}
+                          changes={intraLineChanges.get(idx)}
+                        />
                       </div>
                     </div>
                     {related.map((c) => (
