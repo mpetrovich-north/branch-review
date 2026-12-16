@@ -1,0 +1,16 @@
+---
+description: Commit as you go and push after every commit in this repo.
+alwaysApply: true
+---
+
+# Commit as you go, then push
+
+In this repo, commit each finished change without waiting to be asked. Push right after every commit.
+
+- Make one small commit for each logical change. Do not batch unrelated work into one commit.
+- Stage only the paths you changed in this turn. Do not stage the user's other uncommitted edits.
+- Format and test the touched files before each commit.
+- Use a Conventional Commit message.
+- After each successful commit, run `git push` to `origin` on `main`.
+- Do not use `--no-verify`. Do not force-push. Do not amend a commit that is already pushed.
+- This rule overrides `no-auto-stage-or-rewrite` for this repo only.

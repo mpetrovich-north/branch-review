@@ -8,7 +8,7 @@ alwaysApply: true
 In this repo, do all work on `main`.
 
 - Checkout `main` and keep it current with `origin/main` before you edit.
-- Commit on `main`. Push `main` when the user asks to push, or when a push rule for this repo applies.
+- Commit on `main`. Push `main` after every commit (see `commit-and-push`).
 - Do not create feature branches (`feat/…`, `fix/…`, topic branches, or similar).
 - Do not open PRs for routine changes. Merge is not needed when you already commit on `main`.
 - If you are already on another local branch, move the work onto `main` (cherry-pick or replay) and delete that branch. Do not keep working on it.
