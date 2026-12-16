@@ -17,14 +17,7 @@ import {
 import { countOpenCommentsBySha, hasMessageEdit } from './comments'
 import { CommitReview } from './CommitReview'
 import { DiffStat } from './DiffStat'
-import {
-  CheckboxIcon,
-  CommentBubbleIcon,
-  CommitIcon,
-  CheckIcon,
-  InfoIcon,
-  MergeIcon,
-} from './icons'
+import { CheckboxIcon, CommentBubbleIcon, CheckIcon, InfoIcon } from './icons'
 import type {
   ApplyDriver,
   Comment,
@@ -1149,55 +1142,43 @@ export default function App() {
                                   : 'Commit message edited'
                                 : `${commentCount} comment${commentCount === 1 ? '' : 's'}`
                               return (
-                                <li key={c.sha}>
-                                  <button
-                                    type="button"
-                                    className={c.sha === selectedSha ? 'active' : ''}
-                                    onClick={() => {
-                                      setSeedFilePath(null)
-                                      setSelectedSha(c.sha)
-                                      window.scrollTo(0, 0)
-                                    }}
-                                  >
-                                    <span
-                                      className={`idx${reviewedSet.has(c.sha) ? ' is-reviewed' : ''}`}
-                                    >
-                                      {reviewedSet.has(c.sha) ? (
-                                        <CheckIcon
-                                          className="commit-list-type-icon"
-                                          title="Reviewed"
-                                        />
-                                      ) : c.isMerge ? (
-                                        <MergeIcon
-                                          className="commit-list-type-icon"
-                                          title="Merge commit"
-                                        />
-                                      ) : (
-                                        <CommitIcon
-                                          className="commit-list-type-icon"
-                                          title="Commit"
-                                        />
-                                      )}
-                                    </span>
+                                <li
+                                  key={c.sha}
+                                  className={`commit-row${c.sha === selectedSha ? ' active' : ''}`}
+                                  onClick={() => {
+                                    setSeedFilePath(null)
+                                    setSelectedSha(c.sha)
+                                    window.scrollTo(0, 0)
+                                  }}
+                                >
+                                  <button type="button" className="commit-select">
                                     <span className="subject">
                                       {messageEdits[c.sha]?.subject ?? c.subject}
                                     </span>
-                                    <span className="sha-row">
-                                      <span className="sha-row-main">
-                                        <code className="sha">{c.shortSha}</code>
-                                        {commentCount > 0 ? (
-                                          <span
-                                            className="commit-list-comments"
-                                            title={commentCountTitle}
-                                          >
-                                              <CommentBubbleIcon solid />
-                                            <span>{commentCount}</span>
-                                          </span>
-                                        ) : null}
-                                      </span>
-                                      <DiffStat {...c.stats} />
-                                    </span>
                                   </button>
+                                  {reviewedSet.has(c.sha) ? (
+                                    <span className="commit-reviewed">
+                                      <CheckIcon
+                                        className="commit-list-type-icon"
+                                        title="Reviewed"
+                                      />
+                                    </span>
+                                  ) : null}
+                                  <span className="sha-row">
+                                    <span className="sha-row-main">
+                                      <code className="sha">{c.shortSha}</code>
+                                      {commentCount > 0 ? (
+                                        <span
+                                          className="commit-list-comments"
+                                          title={commentCountTitle}
+                                        >
+                                          <CommentBubbleIcon solid />
+                                          <span>{commentCount}</span>
+                                        </span>
+                                      ) : null}
+                                    </span>
+                                    <DiffStat {...c.stats} />
+                                  </span>
                                 </li>
                               )
                             })}

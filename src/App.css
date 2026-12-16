@@ -665,36 +665,41 @@ pre,
   padding: 0;
 }
 
-.commit-list-body button {
+.commit-list-body .commit-row {
   position: relative;
   width: 100%;
+  box-sizing: border-box;
   text-align: left;
-  border: 0;
   border-top: 1px solid transparent;
   border-bottom: 1px solid var(--border);
   background: transparent;
   padding: 0.55rem 0.85rem;
   display: grid;
-  grid-template-columns: 1.25rem minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: auto auto;
   gap: 0.1rem 0.5rem;
   cursor: pointer;
   color: color-mix(in srgb, var(--text) 72%, var(--muted));
 }
 
-.commit-list-body button:hover {
+.commit-list-body .commit-row:hover {
   background: color-mix(in srgb, var(--surface) 55%, transparent);
   color: var(--text);
 }
 
-.commit-list-body button.active {
+.commit-list-body .commit-row:has(.commit-select:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.commit-list-body .commit-row.active {
   background: var(--surface);
   color: var(--text);
   box-shadow: none;
   z-index: 2;
 }
 
-.commit-list-body button.active::after {
+.commit-list-body .commit-row.active::after {
   content: '';
   position: absolute;
   top: -1px;
@@ -706,29 +711,38 @@ pre,
   z-index: 3;
 }
 
-.commit-list-body button.active .subject {
+.commit-list-body .commit-row.active .subject {
   color: var(--text);
 }
 
-.commit-list .idx {
-  grid-row: span 2;
-  display: inline-flex;
-  align-items: flex-start;
-  justify-content: center;
-  width: 100%;
-  box-sizing: border-box;
+.commit-list .commit-select {
+  grid-column: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: inherit;
-  line-height: 1.15;
-  padding-top: 0.15rem;
-  opacity: 0.85;
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
 }
 
-.commit-list .idx.is-reviewed {
+.commit-list .commit-reviewed {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  /* One line of subject text tall, so the check centers on the first title line. */
+  height: 1lh;
+  font-size: 0.85rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
   color: var(--status-added);
-  opacity: 1;
 }
 
-.commit-list .idx .commit-list-type-icon {
+.commit-list .commit-reviewed .commit-list-type-icon {
   width: 14px;
   height: 14px;
   flex-shrink: 0;
@@ -742,7 +756,7 @@ pre,
 }
 
 .commit-list .sha-row {
-  grid-column: 2;
+  grid-column: 1 / -1;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
