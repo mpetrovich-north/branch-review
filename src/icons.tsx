@@ -459,3 +459,17 @@ export function UndoIcon(props: IconProps) {
   )
 }
 
+export function SlidersIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path
+        d="M2 4.5h6M11.5 4.5H14M2 11.5h2.5M8 11.5h6"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+      <circle cx="9.75" cy="4.5" r="1.75" stroke="currentColor" strokeWidth="1.25" />
+      <circle cx="6.25" cy="11.5" r="1.75" stroke="currentColor" strokeWidth="1.25" />
+    </Svg>
+  )
+}

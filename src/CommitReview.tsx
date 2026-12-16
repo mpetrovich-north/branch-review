@@ -25,7 +25,7 @@ import type {
   LineType,
   MessageEdit,
 } from './types'
-import { DEFAULT_DIFF_STRATEGY, DIFF_STRATEGY_OPTIONS } from './types'
+import { DEFAULT_DIFF_STRATEGY } from './types'
 import {
   createComment,
   fetchDiff,
@@ -92,6 +92,7 @@ import {
 import { countFileDiffStats, DiffStat, sumDiffStats } from './DiffStat'
 import { CommentCount } from './CommentCount'
 import { CommitShaCopy } from './CommitShaCopy'
+import { DiffOptionsMenu } from './DiffOptionsMenu'
 import {
   hideWhitespaceOnlyChanges,
   readStoredShowWhitespace,
@@ -1630,8 +1631,6 @@ function FileDiffSection({
       return { file, source: loadedSource, gaps: { ...current, [gapFrom]: nextGap } }
     })
   }
-  const diffStrategyHint =
-    DIFF_STRATEGY_OPTIONS.find((option) => option.value === diffStrategy)?.hint ?? ''
   const highlighted: LineTokens[] | null = useHighlightedDiff(displayFile, commitSha)
   const intraLineChanges = useMemo(() => findIntraLineChanges(displayFile.lines), [displayFile])
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null)
@@ -1912,41 +1911,13 @@ function FileDiffSection({
               <CaretRightIcon />
             </button>
           </div>
-          <button
-            type="button"
-            className={`reviewed-toggle${showWhitespace ? ' is-reviewed' : ''}`}
-            title={
-              showWhitespace
-                ? 'Hide whitespace-only changes'
-                : 'Show whitespace-only changes'
-            }
-            aria-label={
-              showWhitespace
-                ? 'Hide whitespace-only changes'
-                : 'Show whitespace-only changes'
-            }
-            aria-pressed={showWhitespace}
-            onClick={onToggleShowWhitespace}
-          >
-            <CheckboxIcon checked={showWhitespace} />
-            Whitespace
-          </button>
-          <select
-            className={`diff-strategy-select${diffStrategy !== DEFAULT_DIFF_STRATEGY ? ' is-active' : ''}`}
-            title={diffStrategyHint}
-            aria-label="Diff strategy for this file"
-            value={diffStrategy}
-            disabled={diffStrategyLoading}
-            onChange={(e) => onChangeDiffStrategy(e.target.value as DiffStrategy)}
-          >
-            <optgroup label="Diff style">
-              {DIFF_STRATEGY_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value} title={option.hint}>
-                  {option.label}
-                </option>
-              ))}
-            </optgroup>
-          </select>
+          <DiffOptionsMenu
+            diffStrategy={diffStrategy}
+            diffStrategyLoading={diffStrategyLoading}
+            onChangeDiffStrategy={onChangeDiffStrategy}
+            showWhitespace={showWhitespace}
+            onToggleShowWhitespace={onToggleShowWhitespace}
+          />
         </div>
       </div>
       {expanded ? (
