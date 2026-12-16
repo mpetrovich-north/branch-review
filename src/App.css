@@ -36,6 +36,7 @@
     0 12px 28px color-mix(in srgb, #000 8%, transparent),
     0 32px 64px color-mix(in srgb, #000 12%, transparent),
     0 56px 120px color-mix(in srgb, #000 16%, transparent);
+  --diff-file-header-shadow: 0 2px 6px color-mix(in srgb, #000 7%, transparent);
   --radius: 4px;
   --mono: 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
   --sans: 'IBM Plex Sans', 'Segoe UI', sans-serif;
@@ -85,6 +86,7 @@
       0 16px 36px color-mix(in srgb, #000 38%, transparent),
       0 40px 80px color-mix(in srgb, #000 48%, transparent),
       0 72px 140px color-mix(in srgb, #000 40%, transparent);
+    --diff-file-header-shadow: 0 2px 8px color-mix(in srgb, #000 28%, transparent);
   }
 }
 
@@ -126,6 +128,7 @@
     0 12px 28px color-mix(in srgb, #000 8%, transparent),
     0 32px 64px color-mix(in srgb, #000 12%, transparent),
     0 56px 120px color-mix(in srgb, #000 16%, transparent);
+  --diff-file-header-shadow: 0 2px 6px color-mix(in srgb, #000 7%, transparent);
 }
 
 :root[data-theme='dark'] {
@@ -166,6 +169,7 @@
     0 16px 36px color-mix(in srgb, #000 38%, transparent),
     0 40px 80px color-mix(in srgb, #000 48%, transparent),
     0 72px 140px color-mix(in srgb, #000 40%, transparent);
+  --diff-file-header-shadow: 0 2px 8px color-mix(in srgb, #000 28%, transparent);
 }
 
 * {
@@ -1423,7 +1427,7 @@ pre,
   /* Sticky file header height: equal vertical pad + control row + border. */
   --diff-file-header-pad-y: 0.55rem;
   --diff-file-header-clearance: calc(
-    (var(--diff-file-header-pad-y) * 2) + 1.6rem + 1px
+    (var(--diff-file-header-pad-y) * 2) + 1.6rem + 2px
   );
   --file-list-chip-slot: 5.75rem;
   display: grid;
@@ -1437,7 +1441,7 @@ pre,
   grid-row: 1;
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: 1rem;
   min-width: 0;
   padding-left: 0;
 }
@@ -1452,6 +1456,10 @@ pre,
     var(--commit-header-sticky-height, 0px) + var(--diff-file-header-clearance) +
       12px
   );
+}
+
+.diff-file.is-collapsed {
+  border-bottom: 0;
 }
 
 .file-list-chip,
@@ -1852,11 +1860,13 @@ pre,
   align-items: center;
   gap: 1rem;
   padding: var(--diff-file-header-pad-y, 0.55rem) 1.1rem;
-  padding-left: 0;
+  padding-left: 0.65rem;
+  border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
+  box-shadow: var(--diff-file-header-shadow);
   font-family: var(--mono);
   font-size: 0.8rem;
-  background: var(--surface);
+  background: var(--surface-muted);
 }
 
 .diff-file-actions {
@@ -1998,7 +2008,9 @@ pre,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 0.85rem;
   font-weight: 600;
+  color: var(--text);
   /* Ellipsis on the left; keep the filename (path end) visible. */
   direction: rtl;
   text-align: left;
