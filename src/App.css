@@ -1838,12 +1838,6 @@ pre,
   cursor: pointer;
 }
 
-.comment-count-button:hover,
-.comment-count-button:focus-visible {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
-
 .comment-count-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 0;
