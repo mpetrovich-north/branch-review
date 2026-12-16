@@ -2,6 +2,7 @@ export type SegmentedOption<T extends string> = {
   value: T
   label: string
   title: string
+  ariaLabel?: string
 }
 
 export function SegmentedControl<T extends string>({
@@ -23,7 +24,7 @@ export function SegmentedControl<T extends string>({
           type="button"
           role="radio"
           aria-checked={value === option.value}
-          aria-label={option.title}
+          aria-label={option.ariaLabel ?? option.title}
           title={option.title}
           className={value === option.value ? 'active' : undefined}
           onClick={() => onChange(option.value)}

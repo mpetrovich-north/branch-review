@@ -216,15 +216,28 @@ function writeStoredCommitFilter(filter: CommitFilter): void {
   }
 }
 
-function buildCommitFilterOptions(unreviewedCount: number): SegmentedOption<CommitFilter>[] {
+function buildCommitFilterOptions(
+  totalCount: number,
+  unreviewedCount: number,
+): SegmentedOption<CommitFilter>[] {
   return [
-    { value: 'all', label: 'All', title: 'Show all commits' },
+    {
+      value: 'all',
+      label: `${totalCount} All`,
+      title: 'Show all commits',
+      ariaLabel: `All, ${formatCommitCount(totalCount)}`,
+    },
     {
       value: 'unreviewed',
-      label: `${unreviewedCount} unreviewed`,
+      label: `${unreviewedCount} Unreviewed`,
       title: 'Show only unreviewed commits',
+      ariaLabel: `Unreviewed, ${formatCommitCount(unreviewedCount)}`,
     },
   ]
+}
+
+function formatCommitCount(count: number): string {
+  return `${count} ${count === 1 ? 'commit' : 'commits'}`
 }
 
 export default function App() {
@@ -601,7 +614,7 @@ export default function App() {
   )
 
   const commitFilterOptions = useMemo(
-    () => buildCommitFilterOptions(countUnreviewed(commits, reviewedSet)),
+    () => buildCommitFilterOptions(commits.length, countUnreviewed(commits, reviewedSet)),
     [commits, reviewedSet],
   )
 
@@ -1138,12 +1151,7 @@ export default function App() {
                           label="Commit filter"
                           onChange={changeCommitFilter}
                         />
-                        <span className="commit-list-totals">
-                          <span>
-                            {commits.length} {commits.length === 1 ? 'commit' : 'commits'}
-                          </span>
-                          {branchStats ? <DiffStat {...branchStats} /> : null}
-                        </span>
+                        {branchStats ? <DiffStat {...branchStats} /> : null}
                       </div>
                       {visibleCommits.length === 0 ? (
                         <p className="empty">No commits to show.</p>

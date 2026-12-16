@@ -558,14 +558,6 @@ pre,
   flex: 0 0 auto;
 }
 
-.commit-list-totals {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.25rem;
-  flex-shrink: 0;
-}
-
 .commit-filter-toggle {
   display: inline-flex;
   align-items: center;
@@ -766,7 +758,7 @@ pre,
 }
 
 .commit-list .sha-row .diff-stat,
-.commit-list-totals .diff-stat {
+.commit-list-count .diff-stat {
   font-size: 0.7rem;
   gap: 0.3rem;
 }
