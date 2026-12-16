@@ -1748,6 +1748,17 @@ pre,
   font-family: var(--mono);
 }
 
+.file-tree-file-select .file-tree-name {
+  flex: 0 1 auto;
+}
+
+.file-tree-diff-stat {
+  flex: 0 0 auto;
+  margin-left: 0.1rem;
+  font-size: 0.7rem;
+  gap: 0.3rem;
+}
+
 .file-tree-dir.is-overflow-hover .file-tree-name,
 .file-tree-file.is-overflow-hover .file-tree-name {
   visibility: hidden;

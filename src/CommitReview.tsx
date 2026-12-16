@@ -1353,6 +1353,7 @@ function FileTree({
                 </span>
                 <FileIcon className="file-tree-icon" />
                 <span className="file-tree-name">{node.name}</span>
+                <FileRowDiffStat file={node.file} />
               </button>
               <CommentCount count={count} onClick={() => onJumpToFirstComment(node.path)} />
             </div>
@@ -1423,6 +1424,7 @@ function FileTypeList({
                       </span>
                       <FileIcon className="file-tree-icon" />
                       <span className="file-tree-name">{name}</span>
+                      <FileRowDiffStat file={file} />
                       {tagTests && classifyFile(file.path) === 'tests' ? (
                         <span className="file-test-tag">Tests</span>
                       ) : null}
@@ -1437,6 +1439,12 @@ function FileTypeList({
       ))}
     </div>
   )
+}
+
+function FileRowDiffStat({ file }: { file: DiffFile }) {
+  const stats = countFileDiffStats(file)
+  if (stats.added === 0 && stats.removed === 0) return null
+  return <DiffStat {...stats} className="file-tree-diff-stat" />
 }
 
 const FILE_LIST_VIEW_OPTIONS: SegmentedOption<FileListView>[] = [
