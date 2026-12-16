@@ -306,34 +306,50 @@ function CommitBodyDisplay({ body }: { body: string }) {
   )
 }
 
+type CommitTextKind = 'subject' | 'body'
+
 function EditableCommitText({
   kind,
   original,
   edited,
   busy,
+  editing,
+  onBeginEdit,
+  onEndEdit,
   onSave,
   onReset,
 }: {
-  kind: 'subject' | 'body'
+  kind: CommitTextKind
   original: string
   edited: string | undefined
   busy: boolean
+  editing: boolean
+  onBeginEdit: () => void
+  onEndEdit: () => void
   onSave: (value: string) => Promise<void>
   onReset: () => Promise<void>
 }) {
   const display = edited ?? original
   const isEdited = edited !== undefined
-  const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(display)
   const editorRef = useRef<HTMLElement>(null)
+  const wasEditing = useRef(false)
+  const endedByOwnAction = useRef(false)
 
   useEffect(() => {
     if (!editing) setDraft(display)
   }, [display, editing])
 
   useEffect(() => {
-    setEditing(false)
+    endEdit()
   }, [original, edited])
+
+  useEffect(() => {
+    const switchedAway = wasEditing.current && !editing && !endedByOwnAction.current
+    if (switchedAway) void commit(draft)
+    if (editing) endedByOwnAction.current = false
+    wasEditing.current = editing
+  })
 
   useLayoutEffect(() => {
     if (!editing) return
@@ -359,30 +375,39 @@ function EditableCommitText({
 
   async function save() {
     const raw = readEditorValue()
+    await commit(raw)
+  }
+
+  async function commit(raw: string) {
     const next = kind === 'subject' ? raw.trim() : raw.replace(/\n+$/, '')
     if (kind === 'subject' && !next) return
     if (next === original) {
       if (isEdited) await onReset()
-      setEditing(false)
+      endEdit()
       return
     }
     if (next === display) {
-      setEditing(false)
+      endEdit()
       return
     }
     await onSave(next)
-    setEditing(false)
+    endEdit()
   }
 
   function cancel() {
-    setEditing(false)
+    endEdit()
     setDraft(display)
   }
 
   function beginEdit() {
     if (busy) return
     setDraft(display)
-    setEditing(true)
+    onBeginEdit()
+  }
+
+  function endEdit() {
+    endedByOwnAction.current = true
+    onEndEdit()
   }
 
   function onEditorInput() {
@@ -421,7 +446,6 @@ function EditableCommitText({
 
   const contentClass = [
     'commit-display-content',
-    isEdited ? 'is-edited' : '',
     editing ? 'is-editing' : '',
   ]
     .filter(Boolean)
@@ -502,7 +526,7 @@ function EditableCommitText({
                   isEdited
                     ? () => {
                         void onReset().then(() => {
-                          setEditing(false)
+                          endEdit()
                           setDraft(original)
                         })
                       }
@@ -2178,6 +2202,7 @@ export function CommitReview({
   const allFilesCollapsed = files.length > 0 && files.every((f) => collapsedPaths.has(f.path))
   const [draftLine, setDraftLine] = useState<DraftLine | null>(null)
   const [draftCommit, setDraftCommit] = useState(false)
+  const [editingCommitText, setEditingCommitText] = useState<CommitTextKind | null>(null)
   const [draftFilePath, setDraftFilePath] = useState<string | null>(null)
   const [body, setBody] = useState('')
   const [busy, setBusy] = useState(false)
@@ -2871,6 +2896,10 @@ export function CommitReview({
     }
   }
 
+  function endEditingCommitText(kind: CommitTextKind) {
+    setEditingCommitText((current) => (current === kind ? null : current))
+  }
+
   async function toggleReviewed() {
     setBusy(true)
     setError(null)
@@ -2894,6 +2923,9 @@ export function CommitReview({
               original={commit.subject}
               edited={messageEdit?.subject}
               busy={busy}
+              editing={editingCommitText === 'subject'}
+              onBeginEdit={() => setEditingCommitText('subject')}
+              onEndEdit={() => endEditingCommitText('subject')}
               onSave={(value) => saveMessageField('subject', value)}
               onReset={() => resetMessageField('subject')}
             />
@@ -2968,6 +3000,9 @@ export function CommitReview({
               original={commit.body}
               edited={messageEdit?.body}
               busy={busy}
+              editing={editingCommitText === 'body'}
+              onBeginEdit={() => setEditingCommitText('body')}
+              onEndEdit={() => endEditingCommitText('body')}
               onSave={(value) => saveMessageField('body', value)}
               onReset={() => resetMessageField('body')}
             />
