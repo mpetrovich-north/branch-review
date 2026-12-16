@@ -32,7 +32,7 @@ import type {
   MetaResponse,
   RepoInfo,
 } from './types'
-import { shortAgentLabel } from './agentLabels'
+import { missingAgentMessage, shortAgentLabel } from './agentLabels'
 import { isInternalReviewBranch } from './internal-branches'
 import { parseViewUrl, replaceViewUrl } from './viewUrl'
 import './App.css'
@@ -724,8 +724,23 @@ export default function App() {
 
   const noRepos = repos.length === 0
 
+  function isDriverMissing(driver: ApplyDriver): boolean {
+    return applyDrivers?.drivers.find((status) => status.driver === driver)?.installed === false
+  }
+
+  /** Explains the missing agent. Returns the installed agent to keep, or null when none is. */
+  function explainMissingDriver(driver: ApplyDriver): ApplyDriver | null {
+    window.alert(missingAgentMessage(driver))
+    const installed = (['cursor', 'claude'] as const).filter((entry) => !isDriverMissing(entry))
+    return installed.find((entry) => entry === chosenDriver) ?? installed[0] ?? null
+  }
+
   async function toggleAutoApply(checked: boolean) {
     if (!ready) {
+      return
+    }
+    if (checked && isDriverMissing(chosenDriver)) {
+      window.alert(missingAgentMessage(chosenDriver))
       return
     }
     setSavingConfig(true)
@@ -746,8 +761,12 @@ export default function App() {
     }
   }
 
-  async function changeApplyDriver(driver: ApplyDriver) {
+  async function changeApplyDriver(requested: ApplyDriver) {
     if (!ready) {
+      return
+    }
+    const driver = isDriverMissing(requested) ? explainMissingDriver(requested) : requested
+    if (driver === null || driver === chosenDriver) {
       return
     }
     setSavingConfig(true)
@@ -776,6 +795,10 @@ export default function App() {
 
   async function runApplyReviewFixes() {
     if (!ready || applyingReviewFixes) {
+      return
+    }
+    if (isDriverMissing(chosenDriver)) {
+      window.alert(missingAgentMessage(chosenDriver))
       return
     }
     const confirmed = window.confirm(
