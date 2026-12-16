@@ -1526,7 +1526,7 @@ pre,
   text-overflow: ellipsis;
 }
 
-.file-list-view-switcher {
+.segmented-control {
   display: inline-flex;
   flex: 0 0 auto;
   gap: 1px;
@@ -1535,7 +1535,7 @@ pre,
   border-radius: var(--radius);
 }
 
-.file-list-view-switcher button {
+.segmented-control button {
   padding: 0.15rem 0.45rem;
   border: 0;
   border-radius: calc(var(--radius) - 1px);
@@ -1549,16 +1549,16 @@ pre,
   cursor: pointer;
 }
 
-.file-list-view-switcher button:hover {
+.segmented-control button:hover {
   color: var(--text);
 }
 
-.file-list-view-switcher button.active {
+.segmented-control button.active {
   background: var(--file-tree-row-active);
   color: var(--text);
 }
 
-.file-list-view-switcher button:focus-visible {
+.segmented-control button:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
 }

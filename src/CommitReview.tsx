@@ -92,6 +92,7 @@ import {
 } from './expandGaps'
 import { countFileDiffStats, DiffStat, sumDiffStats } from './DiffStat'
 import { CommentCount } from './CommentCount'
+import { SegmentedControl, type SegmentedOption } from './SegmentedControl'
 import { CommitShaCopy } from './CommitShaCopy'
 import { DiffOptionsMenu } from './DiffOptionsMenu'
 import {
@@ -1495,10 +1496,10 @@ function FileTypeList({
   )
 }
 
-const FILE_LIST_VIEW_OPTIONS: { view: FileListView; label: string; title: string }[] = [
-  { view: 'directory', label: 'Dir', title: 'Show files as a directory tree' },
-  { view: 'type', label: 'Type', title: 'Group files by type' },
-  { view: 'layer', label: 'Layer', title: 'Group files by layer' },
+const FILE_LIST_VIEW_OPTIONS: SegmentedOption<FileListView>[] = [
+  { value: 'directory', label: 'Dir', title: 'Show files as a directory tree' },
+  { value: 'type', label: 'Type', title: 'Group files by type' },
+  { value: 'layer', label: 'Layer', title: 'Group files by layer' },
 ]
 
 function FileListViewSwitcher({
@@ -1509,22 +1510,12 @@ function FileListViewSwitcher({
   onChange: (view: FileListView) => void
 }) {
   return (
-    <div className="file-list-view-switcher" role="radiogroup" aria-label="File list view">
-      {FILE_LIST_VIEW_OPTIONS.map((option) => (
-        <button
-          key={option.view}
-          type="button"
-          role="radio"
-          aria-checked={view === option.view}
-          aria-label={option.title}
-          title={option.title}
-          className={view === option.view ? 'active' : undefined}
-          onClick={() => onChange(option.view)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
+    <SegmentedControl
+      value={view}
+      options={FILE_LIST_VIEW_OPTIONS}
+      label="File list view"
+      onChange={onChange}
+    />
   )
 }
 
