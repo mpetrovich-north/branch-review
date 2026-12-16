@@ -840,10 +840,21 @@ pre,
   cursor: pointer;
 }
 
+.commit-display-subject {
+  --commit-line-height: calc(1.05rem * 1.3);
+}
+
+.commit-display-body {
+  --commit-line-height: calc(0.8rem * 1.4);
+}
+
 .commit-display-content {
   /* The edit box grows outward by this much around the text. */
   --commit-edit-inset: calc(0.35rem + 1px);
   position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
   min-width: 0;
   width: fit-content;
   max-width: 100%;
@@ -859,6 +870,7 @@ pre,
   font-family: var(--mono);
   font-size: 1.05rem;
   letter-spacing: -0.01em;
+  line-height: 1.3;
   max-width: 80ch;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -869,6 +881,35 @@ pre,
 .commit-display .commit-body-empty,
 .commit-display .commit-body {
   max-width: 80ch;
+}
+
+.commit-edit-pencil {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--commit-line-height);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.commit-edit-pencil.is-edited {
+  color: var(--edit-mark);
+}
+
+.commit-display:hover .commit-edit-pencil:not(:disabled),
+.commit-edit-pencil:hover:not(:disabled),
+.commit-edit-pencil:focus-visible {
+  color: var(--accent);
+}
+
+.commit-edit-pencil:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .commit-display-content.is-editing {

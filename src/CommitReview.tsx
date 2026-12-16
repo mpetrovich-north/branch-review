@@ -418,24 +418,12 @@ function EditableCommitText({
     >
       <div
         className="commit-display-main"
-        role={editing ? undefined : 'button'}
-        tabIndex={editing ? undefined : 0}
         onClick={
           editing
             ? undefined
             : (e) => {
                 if ((e.target as HTMLElement).closest('button')) return
                 beginEdit()
-              }
-        }
-        onKeyDown={
-          editing
-            ? undefined
-            : (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  beginEdit()
-                }
               }
         }
       >
@@ -474,6 +462,18 @@ function EditableCommitText({
             <CommitBodyDisplay body={display} />
           ) : (
             <p className="muted commit-body-empty">No message body</p>
+          )}
+          {editing ? null : (
+            <button
+              type="button"
+              className={`commit-edit-pencil${isEdited ? ' is-edited' : ''}`}
+              title={isEdited ? `Edited. Original: ${original || '(empty)'}` : undefined}
+              aria-label={`Edit commit ${kind === 'subject' ? 'subject' : 'description'}`}
+              disabled={busy}
+              onClick={beginEdit}
+            >
+              <EditIcon />
+            </button>
           )}
           {editing ? (
             <div className="commit-edit-toolbar">
