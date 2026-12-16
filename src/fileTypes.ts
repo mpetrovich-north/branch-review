@@ -176,7 +176,7 @@ export function classifyFile(path: string): FileType {
 }
 
 /**
- * Groups files into the non-empty type sections, sorting files by path inside each section.
+ * Groups files into the non-empty type sections, sorting files by file name inside each section.
  */
 export function groupFilesByType(files: DiffFile[]): FileTypeGroup[] {
   const groups = FILE_TYPE_LABELS.map(([type, label]) => ({ type, label, files: [] as DiffFile[] }))
@@ -185,20 +185,27 @@ export function groupFilesByType(files: DiffFile[]): FileTypeGroup[] {
     groups.find((group) => group.type === type)!.files.push(file)
   }
   const nonEmptyGroups = groups.filter((group) => group.files.length > 0)
-  for (const group of nonEmptyGroups) group.files.sort(compareFilesByPath)
+  for (const group of nonEmptyGroups) group.files.sort(compareFilesByName)
   return nonEmptyGroups
 }
 
 /**
- * Orders files by full path, ignoring case and comparing digit runs as numbers (`a9` before `a10`).
- * Equal results fall back to the raw path so the order is deterministic.
+ * Orders files by the file name the sidebar shows, ignoring case and comparing digit runs as numbers
+ * (`a9` before `a10`). Files with the same name fall back to the full path so the order is deterministic.
  */
-export function compareFilesByPath(a: DiffFile, b: DiffFile): number {
-  const naturalOrder = PATH_COLLATOR.compare(a.path, b.path)
-  if (naturalOrder !== 0) return naturalOrder
+export function compareFilesByName(a: DiffFile, b: DiffFile): number {
+  const nameOrder = PATH_COLLATOR.compare(findFileName(a.path), findFileName(b.path))
+  if (nameOrder !== 0) return nameOrder
+  const pathOrder = PATH_COLLATOR.compare(a.path, b.path)
+  if (pathOrder !== 0) return pathOrder
   if (a.path < b.path) return -1
   if (a.path > b.path) return 1
   return 0
+}
+
+function findFileName(path: string): string {
+  const fileName = path.slice(path.lastIndexOf('/') + 1)
+  return fileName
 }
 
 function isGenerated(dirs: string[], name: string): boolean {

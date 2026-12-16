@@ -326,6 +326,15 @@ describe("groupFilesByType", () => {
     assert.deepEqual(sourcePaths, ["src/a.ts", "src/z.ts"]);
   });
 
+  it("when files in different directories are listed then they are sorted by file name before directory", () => {
+    const files = [buildFile("web/schema.ts"), buildFile("api/z.ts"), buildFile("lib/a.ts"), buildFile("api/schema.ts")];
+
+    const groups = groupFilesByType(files);
+
+    const sourcePaths = groups[0]!.files.map((file) => file.path);
+    assert.deepEqual(sourcePaths, ["lib/a.ts", "api/schema.ts", "web/schema.ts", "api/z.ts"]);
+  });
+
   it("when a section has numbered names then consecutive numbers are ordered numerically", () => {
     const files = [buildFile("src/a10.ts"), buildFile("src/a9.ts"), buildFile("src/v2/x.ts")];
 

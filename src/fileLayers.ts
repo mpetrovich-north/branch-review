@@ -1,4 +1,4 @@
-import { classifyFile, compareFilesByPath } from './fileTypes.js'
+import { classifyFile, compareFilesByName } from './fileTypes.js'
 import type { DiffFile } from './types.js'
 
 export type LayerRule = {
@@ -48,7 +48,7 @@ export function resolveLayerConfig(raw: unknown): LayerConfig {
 
 /**
  * Groups files into the non-empty layer sections. Sections follow the config order,
- * then the remainder sections, then Generated. Files are sorted by path inside a section.
+ * then the remainder sections, then Generated. Files are sorted by file name inside a section.
  */
 export function groupFilesByLayer(files: DiffFile[], config: LayerConfig): LayerGroup[] {
   const configuredNames = [...new Set(config.layers.map((rule) => rule.name))]
@@ -69,7 +69,7 @@ export function groupFilesByLayer(files: DiffFile[], config: LayerConfig): Layer
   const uniqueNames = [...new Set(orderedNames)]
   const sections = uniqueNames.map((name) => ({ name, files: groups.get(name) ?? [] }))
   const nonEmptySections = sections.filter((section) => section.files.length > 0)
-  for (const section of nonEmptySections) section.files.sort(compareFilesByPath)
+  for (const section of nonEmptySections) section.files.sort(compareFilesByName)
   return nonEmptySections
 }
 
