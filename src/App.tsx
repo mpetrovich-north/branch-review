@@ -230,7 +230,7 @@ function buildCommitFilterOptions(
     },
     {
       value: 'unreviewed',
-      label: `Unreviewed: ${unreviewedCount}`,
+      label: `${unreviewedCount} Unreviewed`,
       title: 'Show only unreviewed commits',
       ariaLabel: `Unreviewed, ${formatCommitCount(unreviewedCount)}`,
     },
