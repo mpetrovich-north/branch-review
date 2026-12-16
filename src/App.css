@@ -2684,6 +2684,11 @@ pre,
   white-space: nowrap;
 }
 
+.branch-controls .auto-apply-toggle {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
 .apply-driver-hint {
   margin: 0.2rem 0 0;
   font-size: 0.72rem;
