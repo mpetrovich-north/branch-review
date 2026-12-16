@@ -1095,6 +1095,8 @@ pre,
 
 .commit-title-block .meta {
   margin: 0.3rem 0 0;
+  /* Line up with the subject text, which sits inside .commit-display-content padding + border. */
+  padding-left: calc(0.35rem + 1px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
