@@ -189,6 +189,10 @@ export function fetchMeta() {
   return request<MetaResponse>('/api/meta')
 }
 
+export function fetchBranches(remotes: 'mine' | 'all' | 'none') {
+  return request<{ branches: MetaResponse['branches'] }>(`/api/branches?remotes=${remotes}`)
+}
+
 /** Raw `.branch-review/layers.json` for this repo, or null when it has none. */
 export function fetchLayers() {
   return request<{ layers: unknown }>('/api/layers')

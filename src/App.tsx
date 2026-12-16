@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   fetchApplyDrivers,
+  fetchBranches,
   fetchComments,
   fetchCommits,
   fetchDiff,
@@ -60,6 +61,7 @@ function applyDriverHint(status: DriverStatus | undefined): string | null {
 
 const REVIEW_BRANCH_PLACEHOLDER = ''
 const CHANGE_DIRECTORY_VALUE = '__change_directory__'
+const LOAD_ALL_REMOTES_VALUE = '__load_all_remotes__'
 
 function configIsReady(
   config: MetaResponse['config'],
@@ -249,6 +251,8 @@ export default function App() {
   const [repos, setRepos] = useState<RepoInfo[]>([])
   const [repoPath, setRepoPath] = useState<string | null>(null)
   const [meta, setMeta] = useState<MetaResponse | null>(null)
+  const [allRemoteBranches, setAllRemoteBranches] = useState<string[] | null>(null)
+  const [loadingAllRemotes, setLoadingAllRemotes] = useState(false)
   const [baseDraft, setBaseDraft] = useState('main')
   const [reviewDraft, setReviewDraft] = useState('')
   const [commits, setCommits] = useState<CommitSummary[]>([])
@@ -349,6 +353,7 @@ export default function App() {
       setSelectedSha(null)
       setReviewDraft(REVIEW_BRANCH_PLACEHOLDER)
       setBaseDraft('')
+      setAllRemoteBranches(null)
 
       const m = await fetchMeta()
       setMeta(m)
@@ -600,9 +605,16 @@ export default function App() {
     [localBranches, reviewDraft],
   )
 
+  const remoteBranches = allRemoteBranches ?? meta?.branches.remote
   const baseOptions = useMemo(
-    () => partitionBranchOptions(meta?.branches, baseDraft),
-    [meta?.branches, baseDraft],
+    () =>
+      partitionBranchOptions(
+        localBranches && remoteBranches
+          ? { local: localBranches, remote: remoteBranches }
+          : undefined,
+        baseDraft,
+      ),
+    [localBranches, remoteBranches, baseDraft],
   )
 
   const reviewedSet = useMemo(() => new Set(reviewedShas), [reviewedShas])
@@ -730,6 +742,19 @@ export default function App() {
       setError(e instanceof Error ? e.message : 'Failed to switch repo')
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function loadAllRemoteBranches() {
+    const requestedRepo = repoPath
+    setLoadingAllRemotes(true)
+    try {
+      const { branches } = await fetchBranches('all')
+      if (getActiveRepoPath() === requestedRepo) setAllRemoteBranches(branches.remote)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to load remote branches')
+    } finally {
+      setLoadingAllRemotes(false)
     }
   }
 
@@ -994,12 +1019,19 @@ export default function App() {
             id="base-branch"
             value={baseDraft}
             onChange={(e) => {
+              if (e.target.value === LOAD_ALL_REMOTES_VALUE) {
+                void loadAllRemoteBranches()
+                return
+              }
               baseLockedRef.current = true
               setBaseDraft(e.target.value)
             }}
-            disabled={!meta}
+            disabled={!meta || loadingAllRemotes}
           >
             <BranchOptionGroups local={baseOptions.local} remote={baseOptions.remote} />
+            {allRemoteBranches ? null : (
+              <option value={LOAD_ALL_REMOTES_VALUE}>Load all remote branches</option>
+            )}
           </select>
         </div>
       </div>
