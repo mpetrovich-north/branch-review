@@ -1803,9 +1803,9 @@ function FileDiffSection({
             {file.path}
             {'\u200E'}
           </strong>
+          <DiffStat {...countFileDiffStats(displayFile)} />
         </div>
         <div className="diff-file-actions">
-          <DiffStat {...countFileDiffStats(displayFile)} />
           <button
             type="button"
             className="icon-button"
