@@ -1,5 +1,7 @@
 import type { DiffFile } from './types'
 
+export type FileListView = 'directory' | 'type'
+
 export type FileTreeFileNode = {
   kind: 'file'
   name: string

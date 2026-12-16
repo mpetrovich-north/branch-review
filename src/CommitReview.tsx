@@ -51,7 +51,13 @@ import {
 import { commentThreadReplies } from './commentThread'
 import { sendableOnCommit } from './comments'
 import { buildViewUrl, parseViewUrl } from './viewUrl'
-import { buildFileTree, collectDirPaths, type FileTreeNode } from './fileTree'
+import {
+  buildFileTree,
+  collectDirPaths,
+  type FileListView,
+  type FileTreeNode,
+} from './fileTree'
+import { groupFilesByType, type FileTypeGroup } from './fileTypes'
 import {
   AgentIcon,
   ClockIcon,
@@ -1414,6 +1420,103 @@ function FileTree({
   )
 }
 
+function FileTypeList({
+  groups,
+  activePath,
+  commentCounts,
+  overflowHoverPath,
+  onSelectFile,
+  onNameHover,
+  onNameLeave,
+}: {
+  groups: FileTypeGroup[]
+  activePath: string | undefined
+  commentCounts: Map<string, number>
+  overflowHoverPath: string | null
+  onSelectFile: (path: string) => void
+  onNameHover: (
+    event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>,
+    path: string,
+    text: string,
+    kind: 'file' | 'dir',
+  ) => void
+  onNameLeave: () => void
+}) {
+  return (
+    <div className="file-type-list">
+      {groups.map((group) => (
+        <section key={group.type} aria-label={group.label}>
+          <h4 className="file-type-heading">
+            {group.label}
+            <span className="file-type-count">{group.files.length}</span>
+          </h4>
+          <ul className="file-tree">
+            {group.files.map((file) => {
+              const name = file.path.slice(file.path.lastIndexOf('/') + 1)
+              const count = commentCounts.get(file.path) ?? 0
+              const isActive = file.path === activePath
+              const isOverflowHover = overflowHoverPath === file.path
+              return (
+                <li key={file.path}>
+                  <button
+                    type="button"
+                    className={`file-tree-file${isActive ? ' active' : ''}${isOverflowHover ? ' is-overflow-hover' : ''}`}
+                    title={file.path}
+                    onClick={() => onSelectFile(file.path)}
+                    onMouseEnter={(e) => onNameHover(e, file.path, name, 'file')}
+                    onMouseLeave={onNameLeave}
+                    onFocus={(e) => onNameHover(e, file.path, name, 'file')}
+                    onBlur={onNameLeave}
+                  >
+                    <span className={`status status-${file.status}`}>
+                      <StatusIcon status={file.status} />
+                    </span>
+                    <FileIcon className="file-tree-icon" />
+                    <span className="file-tree-name">{name}</span>
+                    {count > 0 ? <span className="badge">{count}</span> : null}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      ))}
+    </div>
+  )
+}
+
+const FILE_LIST_VIEW_OPTIONS: { view: FileListView; label: string; title: string }[] = [
+  { view: 'type', label: 'Type', title: 'Group files by type' },
+  { view: 'directory', label: 'Dir', title: 'Show files as a directory tree' },
+]
+
+function FileListViewSwitcher({
+  view,
+  onChange,
+}: {
+  view: FileListView
+  onChange: (view: FileListView) => void
+}) {
+  return (
+    <div className="file-list-view-switcher" role="radiogroup" aria-label="File list view">
+      {FILE_LIST_VIEW_OPTIONS.map((option) => (
+        <button
+          key={option.view}
+          type="button"
+          role="radio"
+          aria-checked={view === option.view}
+          aria-label={option.title}
+          title={option.title}
+          className={view === option.view ? 'active' : undefined}
+          onClick={() => onChange(option.view)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function FileDiffSection({
   file,
   commitSha,
@@ -2079,6 +2182,7 @@ function FileDiffSection({
 const SCROLL_SPY_SLOP = 2
 const FILE_LIST_COLLAPSED_KEY = 'branch-review.fileListCollapsed'
 const FILE_LIST_WIDTH_KEY = 'branch-review.fileListWidth'
+const FILE_LIST_VIEW_KEY = 'branch-review.fileListView'
 const FILE_LIST_WIDTH_DEFAULT = 260
 const FILE_LIST_WIDTH_MIN = 180
 const FILE_LIST_WIDTH_MAX = 480
@@ -2133,6 +2237,23 @@ function writeStoredFileListWidth(width: number): void {
   }
 }
 
+function readStoredFileListView(): FileListView {
+  try {
+    const raw = localStorage.getItem(FILE_LIST_VIEW_KEY)
+    return raw === 'type' ? 'type' : 'directory'
+  } catch {
+    return 'directory'
+  }
+}
+
+function writeStoredFileListView(view: FileListView): void {
+  try {
+    localStorage.setItem(FILE_LIST_VIEW_KEY, view)
+  } catch {
+    /* ignore */
+  }
+}
+
 export function CommitReview({
   commit,
   files,
@@ -2175,6 +2296,7 @@ export function CommitReview({
   const [nameHover, setNameHover] = useState<NameHover | null>(null)
   const [fileListWidth, setFileListWidth] = useState(readStoredFileListWidth)
   const [resizingFileList, setResizingFileList] = useState(false)
+  const [fileListView, setFileListViewState] = useState(readStoredFileListView)
   const resizeCleanupRef = useRef<(() => void) | null>(null)
   const [fileListCollapsed, setFileListCollapsedState] = useState(readStoredFileListCollapsed)
   const [showWhitespace, setShowWhitespace] = useState(readStoredShowWhitespace)
@@ -2258,6 +2380,12 @@ export function CommitReview({
     }
   }, [])
 
+  function setFileListView(view: FileListView) {
+    setFileListViewState(view)
+    writeStoredFileListView(view)
+    setNameHover(null)
+  }
+
   function handleFileListResizeStart(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return
     event.preventDefault()
@@ -2321,6 +2449,7 @@ export function CommitReview({
   }
 
   const fileTree = useMemo(() => buildFileTree(files), [files])
+  const fileTypeGroups = useMemo(() => groupFilesByType(files), [files])
 
   function handleNameHover(
     event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>,
@@ -3050,6 +3179,7 @@ export function CommitReview({
             <h3>
               {files.length} {files.length === 1 ? 'file' : 'files'}
             </h3>
+            <FileListViewSwitcher view={fileListView} onChange={setFileListView} />
           </div>
           {!fileListCollapsed ? (
             <>
@@ -3060,6 +3190,16 @@ export function CommitReview({
               >
                 {files.length === 0 ? (
                   <p className="empty">No files in this commit.</p>
+                ) : fileListView === 'type' ? (
+                  <FileTypeList
+                    groups={fileTypeGroups}
+                    activePath={activePath || undefined}
+                    commentCounts={commentCounts}
+                    overflowHoverPath={nameHover?.path ?? null}
+                    onSelectFile={selectFile}
+                    onNameHover={handleNameHover}
+                    onNameLeave={handleNameLeave}
+                  />
                 ) : (
                   <FileTree
                     nodes={fileTree}
