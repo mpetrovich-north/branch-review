@@ -122,6 +122,17 @@ function isSaveShortcut(e: { key: string; metaKey: boolean; ctrlKey: boolean }):
   return e.key === 'Enter' && (e.metaKey || e.ctrlKey)
 }
 
+function isClickAway(e: FocusEvent<HTMLElement>): boolean {
+  const next = e.relatedTarget as Node | null
+  if (next) return !e.currentTarget.contains(next)
+  // Switching windows or tabs blurs with no related target while the page itself loses focus.
+  return document.hasFocus()
+}
+
+function keepEditorFocus(e: MouseEvent<HTMLElement>) {
+  if ((e.target as HTMLElement).closest('button')) e.preventDefault()
+}
+
 function DraftActions({
   busy = false,
   saveDisabled = false,
@@ -344,6 +355,7 @@ function EditableCommitText({
   const editorRef = useRef<HTMLElement>(null)
   const wasEditing = useRef(false)
   const endedByOwnAction = useRef(false)
+  const committing = useRef(false)
 
   useEffect(() => {
     if (!editing) setDraft(display)
@@ -388,19 +400,34 @@ function EditableCommitText({
   }
 
   async function commit(raw: string) {
-    const next = kind === 'subject' ? raw.trim() : raw.replace(/\n+$/, '')
-    if (kind === 'subject' && !next) return
-    if (next === original) {
-      if (isEdited) await onReset()
+    if (committing.current) return
+    committing.current = true
+    try {
+      const next = kind === 'subject' ? raw.trim() : raw.replace(/\n+$/, '')
+      if (kind === 'subject' && !next) return
+      if (next === original) {
+        if (isEdited) await onReset()
+        endEdit()
+        return
+      }
+      if (next === display) {
+        endEdit()
+        return
+      }
+      await onSave(next)
       endEdit()
+    } finally {
+      committing.current = false
+    }
+  }
+
+  function saveOnClickAway(e: FocusEvent<HTMLElement>) {
+    if (!editing || busy || !isClickAway(e)) return
+    if (kind === 'subject' && !readEditorValue().trim()) {
+      cancel()
       return
     }
-    if (next === display) {
-      endEdit()
-      return
-    }
-    await onSave(next)
-    endEdit()
+    void save()
   }
 
   function cancel() {
@@ -463,6 +490,8 @@ function EditableCommitText({
   return (
     <div
       className={`commit-display commit-display-${kind}${editing ? ' is-editing' : ''}`}
+      onBlur={editing ? saveOnClickAway : undefined}
+      onMouseDown={editing ? keepEditorFocus : undefined}
     >
       <div
         className="commit-display-main"
@@ -893,6 +922,8 @@ function EditableComment({
   const [replyDraft, setReplyDraft] = useState('')
   const [editingReplyId, setEditingReplyId] = useState<string | null>(null)
   const [replyEditDraft, setReplyEditDraft] = useState('')
+  const saving = useRef(false)
+  const savingReply = useRef(false)
   const threadReplies = commentThreadReplies(comment)
   const [, setApplyClock] = useState(0)
 
@@ -918,13 +949,25 @@ function EditableComment({
   }, [resolved, comment.id])
 
   async function save() {
-    if (!draft.trim() || draft.trim() === comment.body) {
+    if (saving.current) return
+    saving.current = true
+    try {
+      if (!draft.trim() || draft.trim() === comment.body) {
+        setEditing(false)
+        setDraft(comment.body)
+        return
+      }
+      await onSave(comment.id, draft.trim())
       setEditing(false)
-      setDraft(comment.body)
-      return
+    } finally {
+      saving.current = false
     }
-    await onSave(comment.id, draft.trim())
-    setEditing(false)
+  }
+
+  function saveOnClickAway(e: FocusEvent<HTMLElement>) {
+    const inReplyEdit = (e.target as HTMLElement).closest('.comment-reply-edit')
+    if (!editing || inReplyEdit || busy || !isClickAway(e)) return
+    void save()
   }
 
   async function submitReply() {
@@ -943,16 +986,27 @@ function EditableComment({
   }
 
   async function saveReplyEdit(replyId: string, originalBody: string) {
-    const body = replyEditDraft.trim()
-    if (!body || body === originalBody) {
+    if (savingReply.current) return
+    savingReply.current = true
+    try {
+      const body = replyEditDraft.trim()
+      if (!body || body === originalBody) {
+        setEditingReplyId(null)
+        setReplyEditDraft('')
+        return
+      }
+      await onEditReply(comment.id, replyId, body)
       setEditingReplyId(null)
       setReplyEditDraft('')
-      return
+      setExpanded(true)
+    } finally {
+      savingReply.current = false
     }
-    await onEditReply(comment.id, replyId, body)
-    setEditingReplyId(null)
-    setReplyEditDraft('')
-    setExpanded(true)
+  }
+
+  function saveReplyOnClickAway(e: FocusEvent<HTMLElement>, replyId: string, originalBody: string) {
+    if (busy || !isClickAway(e)) return
+    void saveReplyEdit(replyId, originalBody)
   }
 
   function toggleExpanded() {
@@ -990,6 +1044,8 @@ function EditableComment({
     <div
       id={commentDomId(comment.id)}
       className={threadClass}
+      onBlur={saveOnClickAway}
+      onMouseDown={editing ? keepEditorFocus : undefined}
       onMouseEnter={() => onHoverChange?.(comment.id)}
       onMouseLeave={() => onHoverChange?.(null)}
     >
@@ -1115,7 +1171,11 @@ function EditableComment({
                       </div>
                     </div>
                     {editingReplyId === reply.id ? (
-                      <div className="comment-reply-edit">
+                      <div
+                        className="comment-reply-edit"
+                        onBlur={(e) => saveReplyOnClickAway(e, reply.id, reply.body)}
+                        onMouseDown={keepEditorFocus}
+                      >
                         <textarea
                           value={replyEditDraft}
                           onChange={(e) => setReplyEditDraft(e.target.value)}
