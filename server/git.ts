@@ -61,17 +61,20 @@ export async function getCheckedOutBranch(repoPath: string): Promise<string | nu
 }
 
 export async function branchExists(repoPath: string, branch: string): Promise<boolean> {
-  try {
-    await git(repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
-    return true
-  } catch {
+  const refs = [
+    `refs/heads/${branch}`,
+    `refs/remotes/${branch}`,
+    `refs/remotes/origin/${branch}`,
+  ]
+  for (const ref of refs) {
     try {
-      await git(repoPath, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`])
+      await git(repoPath, ['rev-parse', '--verify', '--quiet', ref])
       return true
     } catch {
-      return false
+      continue
     }
   }
+  return false
 }
 
 export async function resolveCommitish(repoPath: string, name: string): Promise<string> {
@@ -534,47 +537,126 @@ export function parseUnifiedDiff(diffText: string): DiffFile[] {
   return files
 }
 
-/** Local heads and remote-tracking names (origin/ prefix stripped; remote-only). */
+/** Local heads and remote-tracking branches (full names such as `origin/main`). */
 export type BranchLists = {
   local: string[]
   remote: string[]
 }
 
-export async function listBranches(repoPath: string): Promise<BranchLists> {
+/**
+ * Which remote branches to list: those whose tip commit the current git user
+ * authored (plus the remote default branch), all of them, or none.
+ */
+export type RemoteBranchFilter = 'mine' | 'all' | 'none'
+
+export function isRemoteBranchFilter(value: unknown): value is RemoteBranchFilter {
+  return value === 'mine' || value === 'all' || value === 'none'
+}
+
+type RemoteRef = {
+  name: string
+  authorEmail: string
+  authorName: string
+}
+
+type GitUser = {
+  email: string | null
+  name: string | null
+}
+
+export async function listBranches(
+  repoPath: string,
+  remotes: RemoteBranchFilter = 'mine',
+): Promise<BranchLists> {
   const localOut = await git(repoPath, [
     'for-each-ref',
     '--format=%(refname:short)',
     'refs/heads',
   ])
-  const remoteOut = await git(repoPath, [
+  const localNames = localOut
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const local = sortBranchNames(localNames.filter((name) => !isInternalReviewBranch(name)))
+  const remote = remotes === 'none' ? [] : await listRemoteBranches(repoPath, remotes)
+
+  return { local, remote }
+}
+
+async function listRemoteBranches(
+  repoPath: string,
+  filter: Exclude<RemoteBranchFilter, 'none'>,
+): Promise<string[]> {
+  const refs = await listRemoteRefs(repoPath)
+  const headTarget = await findRemoteHeadTarget(repoPath)
+  const defaultName = findDefaultRemoteBranch(headTarget, refs)
+  const user = filter === 'mine' ? await findGitUser(repoPath) : null
+  const wanted = refs.filter(
+    (ref) => filter === 'all' || ref.name === defaultName || isAuthoredBy(ref, user),
+  )
+  const names = wanted
+    .map((ref) => ref.name)
+    .filter((name) => !isInternalReviewBranch(name.slice(name.indexOf('/') + 1)))
+  const others = sortBranchNames(names.filter((name) => name !== defaultName))
+  const remote = defaultName && names.includes(defaultName) ? [defaultName, ...others] : others
+  return remote
+}
+
+async function listRemoteRefs(repoPath: string): Promise<RemoteRef[]> {
+  const out = await git(repoPath, [
     'for-each-ref',
-    '--format=%(refname:short)',
+    '--format=%(refname)%09%(authoremail)%09%(authorname)',
     'refs/remotes',
   ])
-
-  const local = new Set<string>()
-  for (const line of localOut.split('\n')) {
-    const name = line.trim()
-    if (name) local.add(name)
-  }
-
-  const remote = new Set<string>()
-  for (const line of remoteOut.split('\n')) {
-    let name = line.trim()
+  const refs: RemoteRef[] = []
+  for (const line of out.split('\n')) {
+    const [refname, email, authorName] = line.split('\t')
+    const name = refname?.trim().slice('refs/remotes/'.length)
     if (!name || name.endsWith('/HEAD')) continue
-    if (name.startsWith('origin/')) name = name.slice('origin/'.length)
-    else if (name.includes('/')) name = name.slice(name.indexOf('/') + 1)
-    if (!name || local.has(name)) continue
-    remote.add(name)
+    const authorEmail = (email ?? '').replace(/^<|>$/g, '')
+    refs.push({ name, authorEmail, authorName: authorName ?? '' })
   }
+  return refs
+}
 
-  const filterInternal = (names: Iterable<string>) =>
-    sortBranchNames([...names].filter((name) => !isInternalReviewBranch(name)))
-
-  return {
-    local: filterInternal(local),
-    remote: filterInternal(remote),
+async function findRemoteHeadTarget(repoPath: string): Promise<string | null> {
+  try {
+    const target = (
+      await git(repoPath, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+    ).trim()
+    return target || null
+  } catch {
+    return null
   }
+}
+
+function findDefaultRemoteBranch(headTarget: string | null, refs: RemoteRef[]): string | null {
+  const names = refs.map((ref) => ref.name)
+  const candidates = [headTarget, 'origin/main', 'origin/master']
+  const found = candidates.find((name) => name !== null && names.includes(name))
+  return found ?? null
+}
+
+async function findGitUser(repoPath: string): Promise<GitUser> {
+  const email = await findConfigValue(repoPath, 'user.email')
+  const name = await findConfigValue(repoPath, 'user.name')
+  return { email, name }
+}
+
+async function findConfigValue(repoPath: string, key: string): Promise<string | null> {
+  try {
+    const value = (await git(repoPath, ['config', '--get', key])).trim()
+    return value || null
+  } catch {
+    return null
+  }
+}
+
+function isAuthoredBy(ref: RemoteRef, user: GitUser | null): boolean {
+  if (!user) return false
+  if (user.email) return ref.authorEmail.toLowerCase() === user.email.toLowerCase()
+  if (user.name) return ref.authorName.toLowerCase() === user.name.toLowerCase()
+  return false
 }
 
 export async function detectDefaultBranch(repoPath: string): Promise<string> {

@@ -10,6 +10,7 @@ import {
   getCommitFileSource,
   GitError,
   inferStackBaseBranch,
+  isRemoteBranchFilter,
   listBranches,
   listCommitsNotInBase,
 } from './git.js'
@@ -238,6 +239,16 @@ app.get(
       defaultReviewBranch,
       suggestedBase,
     })
+  }),
+)
+
+app.get(
+  '/api/branches',
+  asyncHandler(async (req, res) => {
+    const repoPath = await resolveRepo(req)
+    const remotes = isRemoteBranchFilter(req.query.remotes) ? req.query.remotes : 'mine'
+    const branches = await listBranches(repoPath, remotes)
+    res.json({ branches })
   }),
 )
 
