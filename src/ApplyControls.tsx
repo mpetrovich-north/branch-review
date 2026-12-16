@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { shortAgentLabel } from './agentLabels'
-import { ApplyAnimationPicker, ApplySparkles, useApplyAnimationDraft } from './ApplyAnimationPicker'
 import { buildApplyButtonState } from './applyButtonState'
 import { CheckIcon, SlidersIcon } from './icons'
 import type { ApplyDriver } from './types'
 
 const MENU_GAP_PX = 4
+const PREVIEW_MS = 3000
 
 const APPLY_DRIVERS = ['cursor', 'claude'] as const
 
@@ -42,12 +42,15 @@ export function ApplyControls({
   const menuRef = useRef<HTMLDivElement | null>(null)
   const agentLabelId = useId()
   const open = position !== null
-  const animationDraft = useApplyAnimationDraft()
+  const [previewing, setPreviewing] = useState(false)
+  const previewTimer = useRef<number | undefined>(undefined)
   const state = buildApplyButtonState({
     autoApply,
     unresolvedCount,
-    applying: applying || animationDraft.previewing,
+    applying: applying || previewing,
   })
+
+  useEffect(() => () => window.clearTimeout(previewTimer.current), [])
 
   useEffect(() => {
     if (!open) return
@@ -97,6 +100,12 @@ export function ApplyControls({
   function selectDriver(next: ApplyDriver) {
     onChangeDriver(next)
     closeAndFocusButton()
+  }
+
+  function previewApplying() {
+    window.clearTimeout(previewTimer.current)
+    setPreviewing(true)
+    previewTimer.current = window.setTimeout(() => setPreviewing(false), PREVIEW_MS)
   }
 
   function onMenuKeyDown(e: KeyboardEvent<HTMLDivElement>) {
@@ -203,11 +212,34 @@ export function ApplyControls({
                   </button>
                 ))}
               </div>
-              <ApplyAnimationPicker onPreview={animationDraft.startPreview} />
+              <div className="diff-options-separator" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className="diff-options-item"
+                tabIndex={-1}
+                onClick={previewApplying}
+              >
+                <span className="diff-options-check" />
+                Preview applying animation
+              </button>
             </div>,
             document.body,
           )
         : null}
     </div>
+  )
+}
+
+function ApplySparkles() {
+  return (
+    <span className="apply-sparkles" aria-hidden="true">
+      <i>✦</i>
+      <i>✧</i>
+      <i>✦</i>
+      <i>✧</i>
+      <i>✦</i>
+      <i>✧</i>
+    </span>
   )
 }
