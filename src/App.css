@@ -2684,6 +2684,7 @@ pre,
 }
 
 .branch-controls .auto-apply-toggle {
+  font-weight: 400;
   letter-spacing: normal;
   text-transform: none;
 }
