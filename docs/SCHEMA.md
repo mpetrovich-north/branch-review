@@ -28,6 +28,27 @@ Auto-apply fields, all optional:
 
 See [AUTO_APPLY.md](AUTO_APPLY.md).
 
+## `layers.json` (optional)
+
+Rules for the Layer view in the file sidebar. You write this file by hand. The app never changes it.
+
+```json
+{
+  "layers": [
+    { "name": "Infrastructure", "match": ["**/*.tf", "**/terraform/**"] },
+    { "name": "Backend", "match": ["services/*/lambdas/**"] }
+  ]
+}
+```
+
+- `layers` is ordered. The first layer with a matching glob wins, and sections follow this order.
+- `match` globs use `/` paths from the repo root. They support `**`, `*`, `?` and `{a,b}`.
+- Generated files (lock files, build output) always go to a `Generated` section at the end.
+- Files that no layer matches go to `Other`. Test files keep their layer and get a `Tests` tag.
+- A missing file gives the default layers (Infrastructure, Docs, then one section per top-level directory). An invalid file logs a console warning and gives the default layers.
+
+For a full example, see [layers.north.example.json](layers.north.example.json).
+
 ## `comments/<branch-slug>.json`
 
 ```json
