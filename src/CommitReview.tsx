@@ -65,6 +65,7 @@ import {
   type ScrollAnchor,
   type SectionTop,
 } from './scrollAnchor'
+import { shouldFocusComment } from './focusRequest'
 import { classifyFile, groupFilesByType } from './fileTypes'
 import { useLayerConfig } from './useLayerConfig'
 import {
@@ -205,9 +206,16 @@ function commentDomId(id: string): string {
   return `review-comment-${id}`
 }
 
+const USER_SCROLL_EVENTS = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const
+
+let cancelCommentScroll: (() => void) | null = null
+
 function scrollToCommentElement(id: string) {
-  window.requestAnimationFrame(() => {
-    window.requestAnimationFrame(() => {
+  cancelPendingCommentScroll()
+
+  let frame = window.requestAnimationFrame(() => {
+    frame = window.requestAnimationFrame(() => {
+      cancelPendingCommentScroll()
       const el = document.getElementById(commentDomId(id))
       if (!el) return
       // Sticky file header height varies, so the comment's scroll-margin-top reads it from the file section.
@@ -219,6 +227,19 @@ function scrollToCommentElement(id: string) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
   })
+
+  function cancel() {
+    window.cancelAnimationFrame(frame)
+    for (const type of USER_SCROLL_EVENTS) window.removeEventListener(type, cancel)
+    cancelCommentScroll = null
+  }
+
+  cancelCommentScroll = cancel
+  for (const type of USER_SCROLL_EVENTS) window.addEventListener(type, cancel, { passive: true })
+}
+
+function cancelPendingCommentScroll() {
+  cancelCommentScroll?.()
 }
 
 function CommitBodyDisplay({ body }: { body: string }) {
@@ -1575,11 +1596,26 @@ function FileDiffSection({
   const onExpandedChangeRef = useRef(onExpandedChange)
   onExpandedChangeRef.current = onExpandedChange
 
+  const handledFocusRequestRef = useRef(focusCommentRequest)
+  const focusCommentIdRef = useRef(focusCommentId)
+  focusCommentIdRef.current = focusCommentId
+  const fileCommentIdsRef = useRef(fileCommentIds)
+  fileCommentIdsRef.current = fileCommentIds
+
+  // Keyed on the request only: comments reload every few seconds and must never repeat the jump.
   useEffect(() => {
-    if (!focusCommentId || !fileCommentIds.includes(focusCommentId)) return
+    const focusId = focusCommentIdRef.current
+    const shouldFocus = shouldFocusComment(
+      focusCommentRequest,
+      handledFocusRequestRef.current,
+      focusId,
+      fileCommentIdsRef.current,
+    )
+    handledFocusRequestRef.current = focusCommentRequest
+    if (!shouldFocus || !focusId) return
     onExpandedChangeRef.current(true)
-    scrollToCommentElement(focusCommentId)
-  }, [focusCommentId, focusCommentRequest, fileCommentIds])
+    scrollToCommentElement(focusId)
+  }, [focusCommentRequest])
 
   // Sticky file headers leave scroll mid-page after collapse (section top is
   // above the viewport). Pin back to this file's header before paint.
@@ -2536,6 +2572,8 @@ export function CommitReview({
 
   function selectFile(path: string) {
     clearDrafts()
+    cancelPendingCommentScroll()
+    setActiveCommentId(null)
     scrollingToRef.current = path
     setActivePath(path)
     const el = document.getElementById(fileAnchorId(path))
