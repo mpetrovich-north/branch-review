@@ -1448,7 +1448,7 @@ function FileRowDiffStat({ file }: { file: DiffFile }) {
 }
 
 const FILE_LIST_VIEW_OPTIONS: SegmentedOption<FileListView>[] = [
-  { value: 'directory', label: 'Dir', title: 'Show files as a directory tree' },
+  { value: 'directory', label: 'Folder', title: 'Show files as a folder tree' },
   { value: 'type', label: 'Type', title: 'Group files by type' },
   { value: 'layer', label: 'Layer', title: 'Group files by layer' },
 ]
