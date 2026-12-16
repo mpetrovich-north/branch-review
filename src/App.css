@@ -788,25 +788,7 @@ pre,
   grid-row: 1 / -1;
   align-self: center;
   justify-self: end;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
   height: 0.7rem;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  line-height: 1;
-  flex-shrink: 0;
-}
-
-.commit-list-comments.is-empty {
-  visibility: hidden;
-}
-
-.commit-list-comments svg {
-  width: 12px;
-  height: 12px;
-  flex-shrink: 0;
 }
 
 .commit-list .sha-row .diff-stat {
@@ -1806,19 +1788,32 @@ pre,
   width: 0.95rem;
 }
 
-.file-list .badge {
+.comment-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.2rem;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  line-height: 1;
   flex: 0 0 auto;
-  background: var(--comment-bg);
-  color: var(--text);
-  border: 1px solid var(--comment-border);
-  border-radius: var(--radius);
-  font-size: 0.65rem;
-  font-weight: 600;
-  min-width: 1.05rem;
-  text-align: center;
-  padding: 0 0.25rem;
-  line-height: 1.35;
-  box-sizing: border-box;
+}
+
+.comment-count.is-empty {
+  visibility: hidden;
+}
+
+.comment-count-number {
+  min-width: 2ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.comment-count svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
 }
 
 .status {

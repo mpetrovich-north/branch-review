@@ -15,10 +15,11 @@ import {
   setActiveRepoPath,
 } from './api'
 import { countOpenCommentsBySha, hasMessageEdit } from './comments'
+import { CommentCount } from './CommentCount'
 import { CommitReview } from './CommitReview'
 import { CommitShaCopy } from './CommitShaCopy'
 import { DiffStat } from './DiffStat'
-import { CheckboxIcon, CommentBubbleIcon, CheckIcon, InfoIcon } from './icons'
+import { CheckboxIcon, CheckIcon, InfoIcon } from './icons'
 import type {
   ApplyDriver,
   Comment,
@@ -1166,13 +1167,12 @@ export default function App() {
                                         />
                                       ) : null}
                                     </span>
-                                    <span
-                                      className={`commit-list-comments${commentCount > 0 ? '' : ' is-empty'}`}
-                                      title={commentCount > 0 ? commentCountTitle : undefined}
-                                    >
-                                      <CommentBubbleIcon solid />
-                                      <span>{commentCount}</span>
-                                    </span>
+                                    <CommentCount
+                                      className="commit-list-comments"
+                                      count={commentCount}
+                                      title={commentCountTitle}
+                                      reserveSpace
+                                    />
                                   </span>
                                   <span className="sha-row">
                                     <span className="sha-row-main">

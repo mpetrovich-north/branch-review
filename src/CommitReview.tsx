@@ -88,6 +88,7 @@ import {
   type GapExpansions,
 } from './expandGaps'
 import { countFileDiffStats, DiffStat, sumDiffStats } from './DiffStat'
+import { CommentCount } from './CommentCount'
 import { CommitShaCopy } from './CommitShaCopy'
 import {
   hideWhitespaceOnlyChanges,
@@ -1411,7 +1412,7 @@ function FileTree({
               </span>
               <FileIcon className="file-tree-icon" />
               <span className="file-tree-name">{node.name}</span>
-              {count > 0 ? <span className="badge">{count}</span> : null}
+              <CommentCount count={count} />
             </button>
           </li>
         )
@@ -1473,7 +1474,7 @@ function FileTypeList({
                     </span>
                     <FileIcon className="file-tree-icon" />
                     <span className="file-tree-name">{name}</span>
-                    {count > 0 ? <span className="badge">{count}</span> : null}
+                    <CommentCount count={count} />
                   </button>
                 </li>
               )
