@@ -37,8 +37,12 @@ export function DiffStat({
       className={className ? `diff-stat ${className}` : 'diff-stat'}
       aria-label={`${formatCount(added)} added, ${formatCount(removed)} removed`}
     >
-      <span className="diff-stat-added">+{formatCount(added)}</span>
-      <span className="diff-stat-removed">−{formatCount(removed)}</span>
+      {added > 0 ? (
+        <span className="diff-stat-added">+{formatCount(added)}</span>
+      ) : null}
+      {removed > 0 ? (
+        <span className="diff-stat-removed">−{formatCount(removed)}</span>
+      ) : null}
     </span>
   )
 }
