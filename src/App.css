@@ -1133,34 +1133,6 @@ pre,
   text-overflow: ellipsis;
 }
 
-.comment-bubble {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  height: 1.6rem;
-  padding: 0 0.55rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--muted);
-  cursor: pointer;
-  flex-shrink: 0;
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  line-height: 1;
-}
-
-.comment-bubble:hover {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
-.comment-bubble svg {
-  width: 14px;
-  height: 14px;
-}
-
 .diff-stat {
   display: inline-flex;
   align-items: baseline;

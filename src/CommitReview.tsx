@@ -2898,7 +2898,7 @@ export function CommitReview({
             <div className="commit-nav-group">
               <button
                 type="button"
-                className="comment-bubble"
+                className="icon-button"
                 title="Comment on this commit"
                 aria-label="Comment on this commit"
                 onClick={() => {
@@ -2909,7 +2909,6 @@ export function CommitReview({
                 }}
               >
                 <CommentBubbleIcon />
-                Comment
               </button>
               <button
                 type="button"
