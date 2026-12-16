@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { DEFAULT_LAYER_CONFIG, type LayerConfig } from '../src/fileLayers.js'
+import { DEFAULT_LAYER_CONFIG, groupFilesByLayer, type LayerConfig } from '../src/fileLayers.js'
 import { orderFilesForView } from '../src/fileOrder.js'
 import type { FileListView } from '../src/fileTree.js'
+import { groupFilesByType } from '../src/fileTypes.js'
 import type { DiffFile } from '../src/types.js'
 
 describe('orderFilesForView', () => {
@@ -43,21 +44,21 @@ describe('orderFilesForView', () => {
       expected: ['app/x/deep/1.ts', 'app/x/3.ts', 'app/4.ts', 'lib/2.ts', 'lib/y/5.ts'],
     },
     {
-      title: 'when the view is type then sections follow the type order and files keep the diff order inside a section',
+      title: 'when the view is type then sections follow the type order and files are sorted by path inside a section',
       view: 'type',
       layerConfig: DEFAULT_LAYER_CONFIG,
       paths: ['README.md', 'src/b.test.ts', 'src/a.ts', 'package-lock.json', 'src/c.ts', 'src/a.test.ts'],
-      expected: ['src/a.ts', 'src/c.ts', 'src/b.test.ts', 'src/a.test.ts', 'package-lock.json', 'README.md'],
+      expected: ['src/a.ts', 'src/c.ts', 'src/a.test.ts', 'src/b.test.ts', 'package-lock.json', 'README.md'],
     },
     {
-      title: 'when the view is type and only one type has files then empty sections add nothing',
+      title: 'when the view is type and only one type has files then empty sections add nothing and files are sorted by path',
       view: 'type',
       layerConfig: DEFAULT_LAYER_CONFIG,
       paths: ['src/z.ts', 'src/a.ts'],
-      expected: ['src/z.ts', 'src/a.ts'],
+      expected: ['src/a.ts', 'src/z.ts'],
     },
     {
-      title: 'when the view is layer then sections follow the config order and files keep the diff order inside a section',
+      title: 'when the view is layer then sections follow the config order and files are sorted by path inside a section',
       view: 'layer',
       layerConfig: webApiConfig,
       paths: ['api/a.py', 'web/a.ts', 'api/b.py', 'web/b.ts'],
@@ -68,7 +69,7 @@ describe('orderFilesForView', () => {
       view: 'layer',
       layerConfig: webApiConfig,
       paths: ['notes.txt', 'api/a.py', 'misc/b.txt', 'web/a.ts'],
-      expected: ['web/a.ts', 'api/a.py', 'notes.txt', 'misc/b.txt'],
+      expected: ['web/a.ts', 'api/a.py', 'misc/b.txt', 'notes.txt'],
     },
     {
       title: 'when the view is layer and a layer has no files then empty sections add nothing',
@@ -92,6 +93,34 @@ describe('orderFilesForView', () => {
       expected: ['root.ts', 'alpha/a.ts', 'zeta/a.ts', 'zeta/b.ts'],
     },
     {
+      title: 'when the view is type and a section has a10 and a9 then a9 is listed before a10',
+      view: 'type',
+      layerConfig: DEFAULT_LAYER_CONFIG,
+      paths: ['src/a10.ts', 'src/a9.ts', 'src/a2.ts'],
+      expected: ['src/a2.ts', 'src/a9.ts', 'src/a10.ts'],
+    },
+    {
+      title: 'when the view is type and a section has upper and lower case names then they are sorted ignoring case',
+      view: 'type',
+      layerConfig: DEFAULT_LAYER_CONFIG,
+      paths: ['src/B.ts', 'src/c.ts', 'src/a.ts'],
+      expected: ['src/a.ts', 'src/B.ts', 'src/c.ts'],
+    },
+    {
+      title: 'when the view is layer and a layer has a10 and a9 then a9 is listed before a10',
+      view: 'layer',
+      layerConfig: webApiConfig,
+      paths: ['web/a10.ts', 'api/b1.py', 'web/a9.ts', 'api/b10.py', 'api/b2.py'],
+      expected: ['web/a9.ts', 'web/a10.ts', 'api/b1.py', 'api/b2.py', 'api/b10.py'],
+    },
+    {
+      title: 'when the view is layer and a layer has upper and lower case names then they are sorted ignoring case',
+      view: 'layer',
+      layerConfig: webApiConfig,
+      paths: ['web/B.ts', 'web/a.ts'],
+      expected: ['web/a.ts', 'web/B.ts'],
+    },
+    {
       title: 'when there are no files then the order is empty in every view',
       view: 'directory',
       layerConfig: DEFAULT_LAYER_CONFIG,
@@ -110,6 +139,28 @@ describe('orderFilesForView', () => {
       assert.deepEqual(orderedPaths, expected)
     })
   }
+
+  it('when the view is type then the order matches the sidebar sections', () => {
+    const files = ['src/a10.ts', 'README.md', 'src/B.ts', 'src/a9.ts', 'src/a.test.ts'].map(buildFile)
+
+    const ordered = orderFilesForView(files, 'type', DEFAULT_LAYER_CONFIG)
+
+    const sidebarGroups = groupFilesByType(files)
+    const sidebarPaths = sidebarGroups.flatMap((group) => group.files.map((file) => file.path))
+    const orderedPaths = ordered.map((file) => file.path)
+    assert.deepEqual(orderedPaths, sidebarPaths)
+  })
+
+  it('when the view is layer then the order matches the sidebar sections', () => {
+    const files = ['api/b10.py', 'web/a10.ts', 'notes.txt', 'api/b9.py', 'web/A.ts'].map(buildFile)
+
+    const ordered = orderFilesForView(files, 'layer', webApiConfig)
+
+    const sidebarGroups = groupFilesByLayer(files, webApiConfig)
+    const sidebarPaths = sidebarGroups.flatMap((group) => group.files.map((file) => file.path))
+    const orderedPaths = ordered.map((file) => file.path)
+    assert.deepEqual(orderedPaths, sidebarPaths)
+  })
 
   it('when the view changes then every file is kept exactly once and the input is not mutated', () => {
     const paths = ['src/b.ts', 'README.md', 'src/a.test.ts', 'src/a/x.ts']

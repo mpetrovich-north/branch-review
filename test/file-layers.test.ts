@@ -329,6 +329,19 @@ describe('groupFilesByLayer', () => {
     ])
   })
 
+  it('when a layer has numbered and mixed case names then files are sorted naturally by path', () => {
+    const config: LayerConfig = {
+      layers: [{ name: 'Web', match: ['web/**'] }],
+      remainder: 'other',
+    }
+    const files = [buildFile('web/a10.ts'), buildFile('web/B.ts'), buildFile('web/a9.ts'), buildFile('web/a.ts')]
+
+    const groups = groupFilesByLayer(files, config)
+
+    const webPaths = groups[0]!.files.map((file) => file.path)
+    assert.deepEqual(webPaths, ['web/a.ts', 'web/a9.ts', 'web/a10.ts', 'web/B.ts'])
+  })
+
   it('when files are unmatched or generated then Other and Generated come last', () => {
     const config: LayerConfig = {
       layers: [{ name: 'Web', match: ['web/**'] }],
@@ -360,7 +373,7 @@ describe('groupFilesByLayer', () => {
       ['Infrastructure', ['infra/main.tf']],
       ['Docs', ['README.md']],
       ['Root', ['package.json']],
-      ['src/', ['src/b.ts', 'src/a.ts']],
+      ['src/', ['src/a.ts', 'src/b.ts']],
       ['test/', ['test/a.test.ts']],
       ['Generated', ['bun.lockb']],
     ])

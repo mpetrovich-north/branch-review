@@ -31,6 +31,8 @@ const FILE_TYPE_LABELS: [FileType, string][] = [
   ['other', 'Other'],
 ]
 
+const PATH_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
 const GENERATED_DIRS = new Set(['dist', 'build', '__generated__', '__snapshots__', 'generated'])
 const GENERATED_BASENAMES = new Set([
   'package-lock.json',
@@ -174,7 +176,7 @@ export function classifyFile(path: string): FileType {
 }
 
 /**
- * Groups files into the non-empty type sections, keeping diff order inside each section.
+ * Groups files into the non-empty type sections, sorting files by path inside each section.
  */
 export function groupFilesByType(files: DiffFile[]): FileTypeGroup[] {
   const groups = FILE_TYPE_LABELS.map(([type, label]) => ({ type, label, files: [] as DiffFile[] }))
@@ -183,7 +185,20 @@ export function groupFilesByType(files: DiffFile[]): FileTypeGroup[] {
     groups.find((group) => group.type === type)!.files.push(file)
   }
   const nonEmptyGroups = groups.filter((group) => group.files.length > 0)
+  for (const group of nonEmptyGroups) group.files.sort(compareFilesByPath)
   return nonEmptyGroups
+}
+
+/**
+ * Orders files by full path, ignoring case and comparing digit runs as numbers (`a9` before `a10`).
+ * Equal results fall back to the raw path so the order is deterministic.
+ */
+export function compareFilesByPath(a: DiffFile, b: DiffFile): number {
+  const naturalOrder = PATH_COLLATOR.compare(a.path, b.path)
+  if (naturalOrder !== 0) return naturalOrder
+  if (a.path < b.path) return -1
+  if (a.path > b.path) return 1
+  return 0
 }
 
 function isGenerated(dirs: string[], name: string): boolean {

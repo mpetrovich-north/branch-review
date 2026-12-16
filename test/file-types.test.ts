@@ -317,13 +317,40 @@ describe("groupFilesByType", () => {
     ]);
   });
 
-  it("when a section has several files then they keep the diff order", () => {
+  it("when a section has several files then they are sorted alphabetically by path", () => {
     const files = [buildFile("src/z.ts"), buildFile("docs/a.md"), buildFile("src/a.ts")];
 
     const groups = groupFilesByType(files);
 
     const sourcePaths = groups[0]!.files.map((file) => file.path);
-    assert.deepEqual(sourcePaths, ["src/z.ts", "src/a.ts"]);
+    assert.deepEqual(sourcePaths, ["src/a.ts", "src/z.ts"]);
+  });
+
+  it("when a section has numbered names then consecutive numbers are ordered numerically", () => {
+    const files = [buildFile("src/a10.ts"), buildFile("src/a9.ts"), buildFile("src/v2/x.ts")];
+
+    const groups = groupFilesByType(files);
+
+    const sourcePaths = groups[0]!.files.map((file) => file.path);
+    assert.deepEqual(sourcePaths, ["src/a9.ts", "src/a10.ts", "src/v2/x.ts"]);
+  });
+
+  it("when a section has upper and lower case names then they are sorted ignoring case", () => {
+    const files = [buildFile("src/B.ts"), buildFile("src/a.ts")];
+
+    const groups = groupFilesByType(files);
+
+    const sourcePaths = groups[0]!.files.map((file) => file.path);
+    assert.deepEqual(sourcePaths, ["src/a.ts", "src/B.ts"]);
+  });
+
+  it("when two paths differ only by case then the raw path breaks the tie", () => {
+    const files = [buildFile("src/a.ts"), buildFile("src/A.ts")];
+
+    const groups = groupFilesByType(files);
+
+    const sourcePaths = groups[0]!.files.map((file) => file.path);
+    assert.deepEqual(sourcePaths, ["src/A.ts", "src/a.ts"]);
   });
 
   it("when only one type is present then only that section is returned", () => {
