@@ -1088,18 +1088,18 @@ export default function App() {
             <RefreshIcon />
           </button>
         </div>
+        <ApplyControls
+          autoApply={autoApplyEnabled}
+          unresolvedCount={commentsToApplyCount}
+          applying={applyingReviewFixes}
+          disabled={!ready}
+          driver={chosenDriver}
+          driverDisabled={savingConfig}
+          onApply={() => void runApplyReviewFixes()}
+          onToggleAutoApply={(checked) => void toggleAutoApply(checked)}
+          onChangeDriver={(driver) => void changeApplyDriver(driver)}
+        />
       </div>
-      <ApplyControls
-        autoApply={autoApplyEnabled}
-        unresolvedCount={commentsToApplyCount}
-        applying={applyingReviewFixes}
-        disabled={!ready}
-        driver={chosenDriver}
-        driverDisabled={savingConfig}
-        onApply={() => void runApplyReviewFixes()}
-        onToggleAutoApply={(checked) => void toggleAutoApply(checked)}
-        onChangeDriver={(driver) => void changeApplyDriver(driver)}
-      />
       {driverHint ? <p className="apply-driver-hint">{driverHint}</p> : null}
       {savingConfig ? <span className="muted updating-label">Updating…</span> : null}
     </div>

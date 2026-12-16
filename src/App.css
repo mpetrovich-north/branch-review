@@ -2679,15 +2679,18 @@ pre,
 }
 
 .apply-controls {
-  display: flex;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: 0.5rem;
   align-items: center;
-  gap: 0.4rem;
   min-width: 0;
 }
 
 .apply-button {
   position: relative;
-  flex: 1 1 auto;
+  grid-column: 2;
+  width: 100%;
   min-width: 0;
   min-height: 1.6rem;
   padding: 0.2rem 0.55rem;
