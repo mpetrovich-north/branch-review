@@ -1685,6 +1685,22 @@ pre,
   font-weight: 500;
 }
 
+.file-tree-file-select {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 0.3rem;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+}
+
 .file-tree-dir:hover::before,
 .file-tree-file:hover::before,
 .file-tree-file.active::before {
@@ -1811,6 +1827,26 @@ pre,
 
 .comment-count.is-empty {
   visibility: hidden;
+}
+
+.comment-count-button {
+  margin: 0 -0.25rem;
+  padding: 0.15rem 0.25rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  cursor: pointer;
+}
+
+.comment-count-button:hover,
+.comment-count-button:focus-visible {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.comment-count-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
 }
 
 .comment-count-number {
@@ -2235,6 +2271,10 @@ pre,
 }
 
 .comment-thread {
+  scroll-margin-top: calc(
+    var(--sticky-top) + var(--commit-header-sticky-height, 0px) +
+      var(--diff-file-header-height, 0px) + 0.5rem
+  );
   position: relative;
   background: var(--comment-bg);
   border: 1px solid var(--comment-border);

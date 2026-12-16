@@ -1,3 +1,4 @@
+import type { MouseEvent } from "react";
 import { CommentBubbleIcon } from "./icons";
 
 export function CommentCount({
@@ -5,11 +6,13 @@ export function CommentCount({
   title,
   className,
   reserveSpace = false,
+  onClick,
 }: {
   count: number;
   title?: string;
   className?: string;
   reserveSpace?: boolean;
+  onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const isEmpty = count === 0;
   if (isEmpty && !reserveSpace) return null;
@@ -18,6 +21,29 @@ export function CommentCount({
   const classes = ["comment-count", isEmpty ? "is-empty" : "", className ?? ""]
     .filter(Boolean)
     .join(" ");
+
+  if (onClick && !isEmpty) {
+    const ariaLabel =
+      count === 1 ? "Jump to the comment" : `Jump to first of ${count} comments`;
+    const buttonTitle = title ?? `${label}. Click to jump to the first comment`;
+    return (
+      <button
+        type="button"
+        className={`${classes} comment-count-button`}
+        aria-label={ariaLabel}
+        title={buttonTitle}
+        onClick={(event) => {
+          event.stopPropagation();
+          event.preventDefault();
+          onClick(event);
+        }}
+      >
+        <span className="comment-count-number">{count}</span>
+        <CommentBubbleIcon solid />
+      </button>
+    );
+  }
+
   return (
     <span
       className={classes}

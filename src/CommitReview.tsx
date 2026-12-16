@@ -102,6 +102,7 @@ import {
   isCommentableLine,
   lineNumberFor,
   matchesLineEndpoint,
+  findFirstOpenCommentId,
   orderedOpenCommentIdsForFile,
 } from './commentOrder'
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl'
@@ -207,9 +208,15 @@ function commentDomId(id: string): string {
 function scrollToCommentElement(id: string) {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
-      document
-        .getElementById(commentDomId(id))
-        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      const el = document.getElementById(commentDomId(id))
+      if (!el) return
+      // Sticky file header height varies, so the comment's scroll-margin-top reads it from the file section.
+      const section = el.closest<HTMLElement>('.diff-file')
+      const header = section?.querySelector<HTMLElement>('.diff-file-header')
+      if (section && header) {
+        section.style.setProperty('--diff-file-header-height', `${header.offsetHeight}px`)
+      }
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
   })
 }
@@ -1234,6 +1241,7 @@ function FileTree({
   overflowHoverPath,
   onToggleDir,
   onSelectFile,
+  onJumpToFirstComment,
   onNameHover,
   onNameLeave,
 }: {
@@ -1245,6 +1253,7 @@ function FileTree({
   overflowHoverPath: string | null
   onToggleDir: (path: string) => void
   onSelectFile: (path: string) => void
+  onJumpToFirstComment: (path: string) => void
   onNameHover: (
     event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>,
     path: string,
@@ -1303,6 +1312,7 @@ function FileTree({
                     overflowHoverPath={overflowHoverPath}
                     onToggleDir={onToggleDir}
                     onSelectFile={onSelectFile}
+                    onJumpToFirstComment={onJumpToFirstComment}
                     onNameHover={onNameHover}
                     onNameLeave={onNameLeave}
                   />
@@ -1317,11 +1327,9 @@ function FileTree({
         const isOverflowHover = overflowHoverPath === node.path
         return (
           <li key={`file:${node.path}`} role="treeitem">
-            <button
-              type="button"
+            <div
               className={`file-tree-file${isActive ? ' active' : ''}${isOverflowHover ? ' is-overflow-hover' : ''}`}
               style={rowStyle}
-              onClick={() => onSelectFile(node.path)}
               onMouseEnter={(e) => onNameHover(e, node.path, node.name, 'file')}
               onMouseLeave={onNameLeave}
               onFocus={(e) => onNameHover(e, node.path, node.name, 'file')}
@@ -1334,14 +1342,20 @@ function FileTree({
                   aria-hidden="true"
                 />
               ) : null}
-              <span className="file-tree-chevron file-tree-chevron-spacer" aria-hidden="true" />
-              <span className={`status status-${node.file.status}`}>
-                <StatusIcon status={node.file.status} />
-              </span>
-              <FileIcon className="file-tree-icon" />
-              <span className="file-tree-name">{node.name}</span>
-              <CommentCount count={count} />
-            </button>
+              <button
+                type="button"
+                className="file-tree-file-select"
+                onClick={() => onSelectFile(node.path)}
+              >
+                <span className="file-tree-chevron file-tree-chevron-spacer" aria-hidden="true" />
+                <span className={`status status-${node.file.status}`}>
+                  <StatusIcon status={node.file.status} />
+                </span>
+                <FileIcon className="file-tree-icon" />
+                <span className="file-tree-name">{node.name}</span>
+              </button>
+              <CommentCount count={count} onClick={() => onJumpToFirstComment(node.path)} />
+            </div>
           </li>
         )
       })}
@@ -1356,6 +1370,7 @@ function FileTypeList({
   commentCounts,
   overflowHoverPath,
   onSelectFile,
+  onJumpToFirstComment,
   onNameHover,
   onNameLeave,
 }: {
@@ -1365,6 +1380,7 @@ function FileTypeList({
   commentCounts: Map<string, number>
   overflowHoverPath: string | null
   onSelectFile: (path: string) => void
+  onJumpToFirstComment: (path: string) => void
   onNameHover: (
     event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>,
     path: string,
@@ -1389,26 +1405,30 @@ function FileTypeList({
               const isOverflowHover = overflowHoverPath === file.path
               return (
                 <li key={file.path}>
-                  <button
-                    type="button"
+                  <div
                     className={`file-tree-file${isActive ? ' active' : ''}${isOverflowHover ? ' is-overflow-hover' : ''}`}
                     title={file.path}
-                    onClick={() => onSelectFile(file.path)}
                     onMouseEnter={(e) => onNameHover(e, file.path, name, 'file')}
                     onMouseLeave={onNameLeave}
                     onFocus={(e) => onNameHover(e, file.path, name, 'file')}
                     onBlur={onNameLeave}
                   >
-                    <span className={`status status-${file.status}`}>
-                      <StatusIcon status={file.status} />
-                    </span>
-                    <FileIcon className="file-tree-icon" />
-                    <span className="file-tree-name">{name}</span>
-                    {tagTests && classifyFile(file.path) === 'tests' ? (
-                      <span className="file-test-tag">Tests</span>
-                    ) : null}
-                    <CommentCount count={count} />
-                  </button>
+                    <button
+                      type="button"
+                      className="file-tree-file-select"
+                      onClick={() => onSelectFile(file.path)}
+                    >
+                      <span className={`status status-${file.status}`}>
+                        <StatusIcon status={file.status} />
+                      </span>
+                      <FileIcon className="file-tree-icon" />
+                      <span className="file-tree-name">{name}</span>
+                      {tagTests && classifyFile(file.path) === 'tests' ? (
+                        <span className="file-test-tag">Tests</span>
+                      ) : null}
+                    </button>
+                    <CommentCount count={count} onClick={() => onJumpToFirstComment(file.path)} />
+                  </div>
                 </li>
               )
             })}
@@ -1473,6 +1493,7 @@ function FileDiffSection({
   onChangeDiffStrategy,
   fileCommentIds,
   focusCommentId,
+  focusCommentRequest,
   dispatchingCommentIds,
   expanded,
   onExpandedChange,
@@ -1511,6 +1532,8 @@ function FileDiffSection({
   onChangeDiffStrategy: (strategy: DiffStrategy) => void
   fileCommentIds: string[]
   focusCommentId: string | null
+  /** Changes on each focus request so focusing the same comment again scrolls again. */
+  focusCommentRequest: number
 }) {
   const [reveal, setReveal] = useState<GapReveal | null>(null)
   const gapExpansions = reveal?.file === file ? reveal.gaps : NO_GAP_EXPANSIONS
@@ -1548,7 +1571,7 @@ function FileDiffSection({
     if (!focusCommentId || !fileCommentIds.includes(focusCommentId)) return
     onExpandedChangeRef.current(true)
     scrollToCommentElement(focusCommentId)
-  }, [focusCommentId, fileCommentIds])
+  }, [focusCommentId, focusCommentRequest, fileCommentIds])
 
   // Sticky file headers leave scroll mid-page after collapse (section top is
   // above the viewport). Pin back to this file's header before paint.
@@ -2441,6 +2464,7 @@ export function CommitReview({
   }, [orderedFiles, commentsByFile])
 
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null)
+  const [focusCommentRequest, setFocusCommentRequest] = useState(0)
 
   useEffect(() => {
     if (
@@ -2509,6 +2533,33 @@ export function CommitReview({
     window.setTimeout(() => {
       if (scrollingToRef.current === path) scrollingToRef.current = null
     }, 700)
+  }
+
+  function jumpToFirstComment(path: string) {
+    const file = viewFiles.find((f) => f.path === path)
+    const fileComments = comments.filter(
+      (c): c is FileComment =>
+        c.kind === 'file' && c.commitSha === commit.sha && c.path === path,
+    )
+    const lineComments = comments.filter(
+      (c): c is LineComment =>
+        c.kind === 'line' && c.commitSha === commit.sha && c.path === path,
+    )
+    const firstId = file
+      ? findFirstOpenCommentId(file, fileComments, lineComments, showWhitespace)
+      : undefined
+    if (!firstId) {
+      selectFile(path)
+      return
+    }
+    clearDrafts()
+    scrollingToRef.current = path
+    setActivePath(path)
+    setActiveCommentId(firstId)
+    setFocusCommentRequest((n) => n + 1)
+    window.setTimeout(() => {
+      if (scrollingToRef.current === path) scrollingToRef.current = null
+    }, 1000)
   }
 
   function toggleAllFilesCollapsed() {
@@ -3056,6 +3107,7 @@ export function CommitReview({
                     commentCounts={commentCounts}
                     overflowHoverPath={nameHover?.path ?? null}
                     onSelectFile={selectFile}
+                    onJumpToFirstComment={jumpToFirstComment}
                     onNameHover={handleNameHover}
                     onNameLeave={handleNameLeave}
                   />
@@ -3066,6 +3118,7 @@ export function CommitReview({
                     commentCounts={commentCounts}
                     overflowHoverPath={nameHover?.path ?? null}
                     onSelectFile={selectFile}
+                    onJumpToFirstComment={jumpToFirstComment}
                     onNameHover={handleNameHover}
                     onNameLeave={handleNameLeave}
                   />
@@ -3079,6 +3132,7 @@ export function CommitReview({
                     overflowHoverPath={nameHover?.path ?? null}
                     onToggleDir={toggleDir}
                     onSelectFile={selectFile}
+                    onJumpToFirstComment={jumpToFirstComment}
                     onNameHover={handleNameHover}
                     onNameLeave={handleNameLeave}
                   />
@@ -3153,6 +3207,7 @@ export function CommitReview({
                 onChangeDiffStrategy={(strategy) => void changeDiffStrategy(file, strategy)}
                 fileCommentIds={fileIds}
                 focusCommentId={activeCommentId}
+                focusCommentRequest={focusCommentRequest}
                 dispatchingCommentIds={dispatchingCommentIds}
               />
               )

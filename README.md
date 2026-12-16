@@ -44,6 +44,8 @@ npm run dev
 5. Send comments to an agent with the sparkle, one at a time or a whole commit or branch at once. See [Handing comments to an agent](#handing-comments-to-an-agent).
 6. Resolve a comment in the UI when it is done (keeps it on disk, collapsed). Hard-delete only for mistakes. Agents mark comments resolved after apply.
 
+In the file sidebar, click a file to go to the top of its diff. Click the comment count on a file to go to its first open comment instead.
+
 ## Set up an agent
 
 You can review without any agent. To have an agent apply comments, do this once per machine and repo:
