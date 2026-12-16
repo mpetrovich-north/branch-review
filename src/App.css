@@ -729,10 +729,18 @@ pre,
   cursor: pointer;
 }
 
-.commit-list .commit-reviewed {
+.commit-list .commit-row-aside {
   grid-column: 2;
-  grid-row: 1;
+  grid-row: 1 / span 2;
   align-self: start;
+  /* Fixed size so a check or comment count appearing never moves the title. */
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: 2.75rem;
+}
+
+.commit-list .commit-reviewed {
   /* One line of subject text tall, so the check centers on the first title line. */
   height: 1lh;
   font-size: 0.85rem;
@@ -779,12 +787,16 @@ pre,
   display: inline-flex;
   align-items: center;
   gap: 0.2rem;
-  margin-left: 0.45rem;
+  height: 0.7rem;
   color: var(--muted);
   font-family: var(--mono);
   font-size: 0.7rem;
   line-height: 1;
   flex-shrink: 0;
+}
+
+.commit-list-comments.is-empty {
+  visibility: hidden;
 }
 
 .commit-list-comments svg {

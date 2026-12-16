@@ -1157,26 +1157,26 @@ export default function App() {
                                       {messageEdits[c.sha]?.subject ?? c.subject}
                                     </span>
                                   </button>
-                                  {reviewedSet.has(c.sha) ? (
+                                  <span className="commit-row-aside">
                                     <span className="commit-reviewed">
-                                      <CheckIcon
-                                        className="commit-list-type-icon"
-                                        title="Reviewed"
-                                      />
+                                      {reviewedSet.has(c.sha) ? (
+                                        <CheckIcon
+                                          className="commit-list-type-icon"
+                                          title="Reviewed"
+                                        />
+                                      ) : null}
                                     </span>
-                                  ) : null}
+                                    <span
+                                      className={`commit-list-comments${commentCount > 0 ? '' : ' is-empty'}`}
+                                      title={commentCount > 0 ? commentCountTitle : undefined}
+                                    >
+                                      <CommentBubbleIcon solid />
+                                      <span>{commentCount}</span>
+                                    </span>
+                                  </span>
                                   <span className="sha-row">
                                     <span className="sha-row-main">
                                       <CommitShaCopy sha={c.sha} shortSha={c.shortSha} />
-                                      {commentCount > 0 ? (
-                                        <span
-                                          className="commit-list-comments"
-                                          title={commentCountTitle}
-                                        >
-                                          <CommentBubbleIcon solid />
-                                          <span>{commentCount}</span>
-                                        </span>
-                                      ) : null}
                                     </span>
                                     <DiffStat {...c.stats} />
                                   </span>
