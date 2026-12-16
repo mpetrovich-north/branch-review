@@ -151,6 +151,7 @@ describe('tickRepo', () => {
       await addCommentReply(fixture.repoPath, 'feat/sum', 'main', id, {
         body: 'I meant specifically the loop line',
       })
+      await updateComment(fixture.repoPath, 'feat/sum', 'main', id, { dispatched: true })
       await withEnv(
         { ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}`, RECORD: record },
         () => tickRepo(fixture.repoPath),

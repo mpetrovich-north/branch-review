@@ -96,7 +96,7 @@ describe('dispatch flag', () => {
     assert.equal(comment?.replies?.[0]?.body, 'Can we narrow the type instead?')
   })
 
-  test('updateCommentReply changes body and dispatches for the agent', async () => {
+  test('updateCommentReply changes the body and leaves the comment unsent when auto apply is off', async () => {
     const id = await seedComment('Why is this nullable?')
     await addCommentReply(fixture.repoPath, 'feat/sum', 'main', id, {
       body: 'First follow-up',
@@ -111,8 +111,8 @@ describe('dispatch flag', () => {
     })
     const updated = file.comments.find((c) => c.id === id)
     assert.equal(updated?.replies?.[0]?.body, 'Revised follow-up')
-    assert.equal(updated?.dispatched, true)
-    assert.ok(updated?.dispatchedAt)
+    assert.equal(updated?.dispatched, undefined)
+    assert.equal(updated?.dispatchedAt, undefined)
   })
 
   test('deleteCommentReply removes a stored reply', async () => {

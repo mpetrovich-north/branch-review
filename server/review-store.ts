@@ -441,6 +441,8 @@ function applyCommentUpdate(comment: Comment, data: UpdateCommentInput): Comment
     } else {
       delete next.resolved
       delete next.resolvedAt
+      delete next.dispatched
+      delete next.dispatchedAt
     }
   }
   if (data.dispatched !== undefined) {
@@ -479,6 +481,8 @@ function applyCommentUpdate(comment: Comment, data: UpdateCommentInput): Comment
 function reopenCommentForAgent(comment: Comment): void {
   delete comment.resolved
   delete comment.resolvedAt
+  delete comment.dispatched
+  delete comment.dispatchedAt
   delete comment.applyingAt
   delete comment.applyError
 }
@@ -508,13 +512,10 @@ function queueForAutoApply(comment: Comment, scheduleAuto: boolean, delayMs: num
   }
 }
 
-/** Reopens the comment and sends the full thread to the agent after a reviewer edits a reply. */
+/** Reopens the comment and queues the full thread for auto-apply after a reviewer edits a reply. */
 function handoffThreadAfterReplyChange(comment: Comment, scheduleAuto: boolean, delayMs: number): void {
   reopenCommentForAgent(comment)
   queueForAutoApply(comment, scheduleAuto, delayMs)
-  if (!scheduleAuto) {
-    dispatchCommentToAgent(comment)
-  }
 }
 
 export async function addCommentReply(
