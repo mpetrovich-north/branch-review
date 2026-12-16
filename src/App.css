@@ -601,6 +601,7 @@ pre,
 }
 
 .commit-list-body .commit-row {
+  --commit-title-size: 0.75rem;
   position: relative;
   width: 100%;
   box-sizing: border-box;
@@ -612,7 +613,7 @@ pre,
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto;
-  gap: 0.3rem 0.5rem;
+  gap: calc(var(--commit-title-size) * 0.5) 0.5rem;
   cursor: pointer;
   color: color-mix(in srgb, var(--text) 72%, var(--muted));
 }
@@ -690,7 +691,7 @@ pre,
 
 .commit-list .subject {
   font-family: var(--mono);
-  font-size: 0.85rem;
+  font-size: var(--commit-title-size);
   color: inherit;
   /* Break very long unbroken words instead of widening the list. */
   overflow-wrap: anywhere;
@@ -820,6 +821,7 @@ pre,
 }
 
 .commit-title-block {
+  --commit-title-size: 1.05rem;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -868,7 +870,7 @@ pre,
 .commit-display h2 {
   margin: 0;
   font-family: var(--mono);
-  font-size: 1.05rem;
+  font-size: var(--commit-title-size);
   letter-spacing: -0.01em;
   line-height: 1.3;
   max-width: 80ch;
@@ -992,7 +994,7 @@ pre,
 }
 
 .commit-title-block .meta {
-  margin: 0.15rem 0 0;
+  margin: calc(var(--commit-title-size) * 0.5) 0 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
