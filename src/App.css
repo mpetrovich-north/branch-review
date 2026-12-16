@@ -692,6 +692,7 @@ pre,
 .commit-list .subject {
   font-family: var(--mono);
   font-size: var(--commit-title-size);
+  line-height: 1.4;
   color: inherit;
   /* Break very long unbroken words instead of widening the list. */
   overflow-wrap: anywhere;
@@ -901,6 +902,15 @@ pre,
 
 .commit-edit-pencil.is-edited {
   color: var(--edit-mark);
+}
+
+.commit-edit-pencil:not(.is-edited) {
+  opacity: 0;
+}
+
+.commit-display:hover .commit-edit-pencil:not(.is-edited),
+.commit-edit-pencil:focus-visible:not(.is-edited) {
+  opacity: 1;
 }
 
 .commit-display:hover .commit-edit-pencil:not(.is-edited):not(:disabled),
@@ -1395,7 +1405,10 @@ pre,
   grid-row: 1;
   position: sticky;
   top: calc(var(--sticky-top) + var(--commit-header-sticky-height, 0px));
-  height: calc(100vh - var(--sticky-top) - var(--commit-header-sticky-height, 0px));
+  height: 100%;
+  max-height: calc(100vh - var(--sticky-top) - var(--commit-header-sticky-height, 0px));
+  /* Lets the stuck sidebar reach the page bottom over the main-pane bottom padding, so the end of the layout does not push it under the commit panel. */
+  margin-bottom: -1.75rem;
   box-sizing: border-box;
   background: var(--surface);
   overflow: hidden;
@@ -2853,6 +2866,7 @@ pre,
     position: static;
     height: auto;
     max-height: 280px;
+    margin-bottom: 0;
     border-bottom: 1px solid var(--border);
   }
 
