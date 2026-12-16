@@ -23,6 +23,7 @@ import {
   countUnreviewed,
   filterCommits,
   parseCommitFilter,
+  sumCommitStats,
   type CommitFilter,
 } from './commitFilter'
 import { DiffStat } from './DiffStat'
@@ -238,6 +239,11 @@ function buildCommitFilterOptions(
 
 function formatCommitCount(count: number): string {
   return `${count} ${count === 1 ? 'commit' : 'commits'}`
+}
+
+const COMMIT_TOTAL_TITLES: Record<CommitFilter, string> = {
+  all: 'Total changes in all commits',
+  unreviewed: 'Total changes in unreviewed commits',
 }
 
 export default function App() {
@@ -611,6 +617,11 @@ export default function App() {
   const visibleCommits = useMemo(
     () => filterCommits(commits, commitFilter, reviewedSet),
     [commits, commitFilter, reviewedSet],
+  )
+
+  const commitTotal = useMemo(
+    () => (commitFilter === 'all' ? branchStats : sumCommitStats(visibleCommits)),
+    [branchStats, commitFilter, visibleCommits],
   )
 
   const commitFilterOptions = useMemo(
@@ -1151,7 +1162,14 @@ export default function App() {
                           label="Commit filter"
                           onChange={changeCommitFilter}
                         />
-                        {branchStats ? <DiffStat {...branchStats} /> : null}
+                        {commitTotal ? (
+                          <span
+                            className="commit-list-total"
+                            title={COMMIT_TOTAL_TITLES[commitFilter]}
+                          >
+                            <DiffStat {...commitTotal} />
+                          </span>
+                        ) : null}
                       </div>
                       {visibleCommits.length === 0 ? (
                         <p className="empty">No commits to show.</p>

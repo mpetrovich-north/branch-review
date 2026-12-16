@@ -4,6 +4,7 @@ import {
   countUnreviewed,
   filterCommits,
   parseCommitFilter,
+  sumCommitStats,
   type CommitFilter,
 } from '../src/commitFilter.js'
 
@@ -71,6 +72,65 @@ describe('countUnreviewed', () => {
       assert.equal(count, expected)
     })
   }
+})
+
+describe('sumCommitStats', () => {
+  const statCommits = [
+    { sha: 'a', isMerge: false, stats: { added: 10, removed: 2 } },
+    { sha: 'm', isMerge: true, stats: { added: 0, removed: 0 } },
+    { sha: 'c', isMerge: false, stats: { added: 5, removed: 7 } },
+  ]
+
+  const cases: {
+    title: string
+    filter: CommitFilter
+    reviewed: string[]
+    expected: { added: number; removed: number }
+  }[] = [
+    {
+      title: 'when the filter is all then the total covers every commit',
+      filter: 'all',
+      reviewed: ['a'],
+      expected: { added: 15, removed: 9 },
+    },
+    {
+      title: 'when the filter is unreviewed and one commit is reviewed then the total leaves it out',
+      filter: 'unreviewed',
+      reviewed: ['a'],
+      expected: { added: 5, removed: 7 },
+    },
+    {
+      title: 'when the filter is unreviewed and no commit is reviewed then the total matches all',
+      filter: 'unreviewed',
+      reviewed: [],
+      expected: { added: 15, removed: 9 },
+    },
+    {
+      title: 'when the filter is unreviewed and every commit is reviewed then the total is zero',
+      filter: 'unreviewed',
+      reviewed: ['a', 'm', 'c'],
+      expected: { added: 0, removed: 0 },
+    },
+    {
+      title: 'when the only unreviewed commit is a merge commit with no stats then the total is zero',
+      filter: 'unreviewed',
+      reviewed: ['a', 'c'],
+      expected: { added: 0, removed: 0 },
+    },
+  ]
+
+  for (const { title, filter, reviewed, expected } of cases) {
+    it(title, () => {
+      const shown = filterCommits(statCommits, filter, new Set(reviewed))
+      const total = sumCommitStats(shown)
+      assert.deepEqual(total, expected)
+    })
+  }
+
+  it('when there are no commits then the total is zero', () => {
+    const total = sumCommitStats([])
+    assert.deepEqual(total, { added: 0, removed: 0 })
+  })
 })
 
 describe('parseCommitFilter', () => {

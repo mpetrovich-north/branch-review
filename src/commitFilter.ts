@@ -1,4 +1,4 @@
-import type { CommitSummary } from './types'
+import type { CommitSummary, DiffStatCounts } from './types'
 
 export type CommitFilter = 'all' | 'unreviewed'
 
@@ -26,4 +26,14 @@ export function countUnreviewed(
 ): number {
   const unreviewed = filterCommits(commits, 'unreviewed', reviewedShas)
   return unreviewed.length
+}
+
+export function sumCommitStats(commits: Pick<CommitSummary, 'stats'>[]): DiffStatCounts {
+  let added = 0
+  let removed = 0
+  for (const commit of commits) {
+    added += commit.stats.added
+    removed += commit.stats.removed
+  }
+  return { added, removed }
 }
