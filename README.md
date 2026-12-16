@@ -88,6 +88,7 @@ The server only accepts requests from `localhost`. You cannot open the UI from a
 .branch-review/
   .gitignore                 # ignores review data; no root .gitignore change
   config.json
+  layers.json                # optional, rules for the Layer view
   comments/<branch-slug>.json
 ```
 
@@ -98,6 +99,21 @@ here. Both are transient and covered by the directory's `.gitignore`.
 Branch slug: `/` in the branch name becomes `--` (e.g. `feat/foo` → `feat--foo`).
 
 See [docs/SCHEMA.md](docs/SCHEMA.md).
+
+## Layer view
+
+The file sidebar can group files by layer. Without a config it shows Infrastructure, Docs, then one section per top-level directory. To define your own layers, add `.branch-review/layers.json` in the reviewed repo:
+
+```json
+{
+  "layers": [
+    { "name": "Infrastructure", "match": ["**/*.tf", "**/terraform/**"] },
+    { "name": "Backend", "match": ["services/*/lambdas/**"] }
+  ]
+}
+```
+
+Layers are ordered and the first matching glob wins. Globs support `**`, `*`, `?` and `{a,b}`. Generated files always go to a `Generated` section at the end, and files no layer matches go to `Other`. Test files keep their layer and get a `Tests` tag. A missing or invalid file falls back to the default layers (invalid files log a console warning). See [docs/layers.north.example.json](docs/layers.north.example.json) for a full North preset.
 
 ## Scripts
 

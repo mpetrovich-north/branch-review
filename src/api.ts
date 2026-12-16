@@ -190,6 +190,11 @@ export function fetchMeta() {
   return request<MetaResponse>('/api/meta')
 }
 
+/** Raw `.branch-review/layers.json` for this repo, or null when it has none. */
+export function fetchLayers() {
+  return request<{ layers: unknown }>('/api/layers')
+}
+
 export function fetchSuggestedBase(reviewBranch: string) {
   return request<{
     reviewBranch: string

@@ -1,0 +1,114 @@
+{
+  "layers": [
+    {
+      "name": "Infrastructure",
+      "match": [
+        "**/*.tf",
+        "**/*.tfvars",
+        "**/*.tftest.hcl",
+        "**/terraform/**",
+        "**/helm/**",
+        "**/cloudformation/**",
+        "**/docker/**",
+        "**/Dockerfile*",
+        ".github/**",
+        "**/Makefile",
+        "tools/deploy/**"
+      ]
+    },
+    {
+      "name": "API",
+      "match": [
+        "**/lambdas/*/**/routes.py",
+        "**/lambdas/*/**/models.py",
+        "**/lambdas/*/**/handler_factory.py",
+        "**/*API_Permissions_Mapping.csv",
+        "**/swagger*.y*ml",
+        "**/openapi*",
+        "packages/north-api/**",
+        "packages/north-lambda-api/**"
+      ]
+    },
+    {
+      "name": "Backend: Handlers",
+      "match": ["**/lambdas/*/**/handler.py", "**/glue/**"]
+    },
+    {
+      "name": "Backend: Domain and services",
+      "match": [
+        "**/domain/**",
+        "**/*_service.py",
+        "**/*_manager.py",
+        "**/*_requests.py",
+        "**/requests.py",
+        "services/ai/code/{core,domain,services,workflows}/**"
+      ]
+    },
+    {
+      "name": "Backend: Persistence",
+      "match": [
+        "**/*_repository.py",
+        "**/*_store.py",
+        "**/*_accessor.py",
+        "**/records.py",
+        "**/*_records.py",
+        "**/*.sql"
+      ]
+    },
+    {
+      "name": "Backend: Other",
+      "match": ["services/*/{lambdas,lib,glue,scripts}/**"]
+    },
+    {
+      "name": "Shared",
+      "match": ["packages/**"]
+    },
+    {
+      "name": "Frontend: API client",
+      "match": [
+        "frontend/*/src/lib/api/**",
+        "frontend/*/src/lib/schemas/**",
+        "frontend/*/src/lib/types/**"
+      ]
+    },
+    {
+      "name": "Frontend: State",
+      "match": ["frontend/*/src/lib/stores/**"]
+    },
+    {
+      "name": "Frontend: UI",
+      "match": [
+        "frontend/*/src/routes/**",
+        "frontend/*/src/lib/components/**",
+        "**/*.svelte"
+      ]
+    },
+    {
+      "name": "Frontend: Other",
+      "match": ["frontend/**"]
+    },
+    {
+      "name": "Docs and specs",
+      "match": [
+        "**/*.md",
+        "**/*.mdx",
+        "**/docs/**",
+        ".north-os/**",
+        ".agent-os/**",
+        ".planning/**",
+        ".agents/**",
+        ".claude/**"
+      ]
+    },
+    {
+      "name": "Tooling and config",
+      "match": [
+        "tools/**",
+        "config/**",
+        "nx.json",
+        "**/*.toml",
+        ".pre-commit-config.yaml"
+      ]
+    }
+  ]
+}

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import {
   addComment,
@@ -6,6 +8,7 @@ import {
   updateCommentReply,
   deleteCommentReply,
   readActiveReview,
+  readLayersConfig,
   updateComment,
   writeConfig,
 } from '../server/review-store.js'
@@ -189,5 +192,43 @@ describe('dispatch flag', () => {
     } finally {
       await bare.cleanup()
     }
+  })
+})
+
+describe('readLayersConfig', () => {
+  let fixture: Fixture
+
+  before(async () => {
+    fixture = await createFixtureRepo()
+  })
+
+  after(() => fixture.cleanup())
+
+  async function writeLayersFile(contents: string): Promise<void> {
+    const dir = path.join(fixture.repoPath, '.branch-review')
+    await mkdir(dir, { recursive: true })
+    await writeFile(path.join(dir, 'layers.json'), contents, 'utf8')
+  }
+
+  test('when layers.json is missing then returns null', async () => {
+    const layers = await readLayersConfig(fixture.repoPath)
+
+    assert.equal(layers, null)
+  })
+
+  test('when layers.json is valid JSON then returns the parsed value', async () => {
+    await writeLayersFile('{"layers":[{"name":"Web","match":["web/**"]}]}')
+
+    const layers = await readLayersConfig(fixture.repoPath)
+
+    assert.deepEqual(layers, { layers: [{ name: 'Web', match: ['web/**'] }] })
+  })
+
+  test('when layers.json is not valid JSON then returns null instead of throwing', async () => {
+    await writeLayersFile('{ not json')
+
+    const layers = await readLayersConfig(fixture.repoPath)
+
+    assert.equal(layers, null)
   })
 })

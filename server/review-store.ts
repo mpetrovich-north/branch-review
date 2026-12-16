@@ -51,6 +51,10 @@ function configPath(repoPath: string): string {
   return path.join(reviewRoot(repoPath), 'config.json')
 }
 
+function layersConfigPath(repoPath: string): string {
+  return path.join(reviewRoot(repoPath), 'layers.json')
+}
+
 function commentsPath(repoPath: string, branch: string): string {
   return path.join(reviewRoot(repoPath), 'comments', `${branchSlug(branch)}.json`)
 }
@@ -177,6 +181,26 @@ export async function readConfig(repoPath: string): Promise<StoredConfig | null>
     const parsed = storedConfigSchema.parse(JSON.parse(raw))
     return await sanitizeConfig(repoPath, parsed)
   } catch {
+    return null
+  }
+}
+
+/**
+ * Reads the optional per-repo layer rules for the Layer view. The shape is checked in the UI.
+ * Returns null when the file is missing or is not valid JSON.
+ */
+export async function readLayersConfig(repoPath: string): Promise<unknown> {
+  let raw: string
+  try {
+    raw = await readFile(layersConfigPath(repoPath), 'utf8')
+  } catch {
+    return null
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return parsed
+  } catch {
+    console.warn(`branch-review: ${layersConfigPath(repoPath)} is not valid JSON, using default layers`)
     return null
   }
 }

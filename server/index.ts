@@ -23,6 +23,7 @@ import {
   isConfigReady,
   readComments,
   readConfig,
+  readLayersConfig,
   setReviewed,
   updateComment,
   updateComments,
@@ -238,6 +239,15 @@ app.get(
       defaultReviewBranch,
       suggestedBase,
     })
+  }),
+)
+
+app.get(
+  '/api/layers',
+  asyncHandler(async (req, res) => {
+    const repoPath = await resolveRepo(req)
+    const layers = await readLayersConfig(repoPath)
+    res.json({ layers })
   }),
 )
 
