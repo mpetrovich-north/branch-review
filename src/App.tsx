@@ -29,7 +29,7 @@ import {
 } from './commitFilter'
 import { DiffStat } from './DiffStat'
 import { FileCount } from './FileCount'
-import { CheckIcon } from './icons'
+import { CheckIcon, RefreshIcon } from './icons'
 import type {
   ApplyDriver,
   Comment,
@@ -253,6 +253,7 @@ export default function App() {
   const [meta, setMeta] = useState<MetaResponse | null>(null)
   const [allRemoteBranches, setAllRemoteBranches] = useState<string[] | null>(null)
   const [loadingAllRemotes, setLoadingAllRemotes] = useState(false)
+  const [refreshingBranches, setRefreshingBranches] = useState<'branch' | 'base' | null>(null)
   const [baseDraft, setBaseDraft] = useState('main')
   const [reviewDraft, setReviewDraft] = useState('')
   const [commits, setCommits] = useState<CommitSummary[]>([])
@@ -758,6 +759,22 @@ export default function App() {
     }
   }
 
+  async function refreshBranches(button: 'branch' | 'base') {
+    const requestedRepo = repoPath
+    const remotes = allRemoteBranches ? 'all' : 'mine'
+    setRefreshingBranches(button)
+    try {
+      const { branches } = await fetchBranches(remotes)
+      if (getActiveRepoPath() !== requestedRepo) return
+      setMeta((m) => (m ? { ...m, branches } : m))
+      if (allRemoteBranches) setAllRemoteBranches(branches.remote)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to refresh branches')
+    } finally {
+      setRefreshingBranches(null)
+    }
+  }
+
   async function changeScanDirectory() {
     setLoading(true)
     setError(null)
@@ -1012,6 +1029,17 @@ export default function App() {
             ) : null}
             <BranchOptionGroups local={reviewOptions.local} remote={reviewOptions.remote} />
           </select>
+          <button
+            type="button"
+            className="icon-button"
+            title="Refresh branches"
+            aria-label="Refresh branches"
+            aria-busy={refreshingBranches === 'branch' || undefined}
+            disabled={!meta || refreshingBranches !== null}
+            onClick={() => void refreshBranches('branch')}
+          >
+            <RefreshIcon />
+          </button>
         </div>
         <div className="field">
           <label htmlFor="base-branch">Base</label>
@@ -1033,6 +1061,17 @@ export default function App() {
               <option value={LOAD_ALL_REMOTES_VALUE}>Load all remote branches</option>
             )}
           </select>
+          <button
+            type="button"
+            className="icon-button"
+            title="Refresh base"
+            aria-label="Refresh base"
+            aria-busy={refreshingBranches === 'base' || undefined}
+            disabled={!meta || refreshingBranches !== null}
+            onClick={() => void refreshBranches('base')}
+          >
+            <RefreshIcon />
+          </button>
         </div>
       </div>
       <ApplyControls

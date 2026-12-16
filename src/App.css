@@ -151,7 +151,7 @@ pre,
 
 .branch-controls .branch-fields {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr) 1.6rem;
   gap: 0.3rem 0.5rem;
   align-items: center;
 }
@@ -1263,6 +1263,21 @@ pre,
 .icon-button[aria-expanded='true'] {
   color: var(--text);
   background: var(--select-bg);
+}
+
+.icon-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.branch-fields .icon-button[aria-busy='true'] svg {
+  animation: branch-review-spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .branch-fields .icon-button[aria-busy='true'] svg {
+    animation: none;
+  }
 }
 
 .diff-options-menu {
