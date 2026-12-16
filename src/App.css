@@ -2705,6 +2705,18 @@ pre,
   background: color-mix(in srgb, var(--edit-mark) 22%, var(--edit-mark-bg));
 }
 
+.apply-button {
+  --sparkle-color: var(--edit-mark);
+  --sparkle-outline:
+    0 0 1px color-mix(in srgb, #000 60%, transparent),
+    0 0 3px color-mix(in srgb, #000 35%, transparent);
+}
+
+/* Temporary: remove the white option with the sparkle color choice in ApplyAnimationPicker. */
+.apply-button[data-sparkle-color='white'] {
+  --sparkle-color: #fff;
+}
+
 .apply-button[data-tone='busy'] {
   overflow: visible;
 }
