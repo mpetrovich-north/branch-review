@@ -37,7 +37,7 @@ export function ApplyControls({
   onToggleAutoApply: (checked: boolean) => void
   onChangeDriver: (driver: ApplyDriver) => void
 }) {
-  const [position, setPosition] = useState<{ top: number; right: number } | null>(null)
+  const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const agentLabelId = useId()
@@ -86,7 +86,7 @@ export function ApplyControls({
     }
     const rect = buttonRef.current?.getBoundingClientRect()
     if (!rect) return
-    setPosition({ top: rect.bottom + MENU_GAP_PX, right: window.innerWidth - rect.right })
+    setPosition({ top: rect.bottom + MENU_GAP_PX, left: rect.left })
   }
 
   function closeAndFocusButton() {
@@ -132,19 +132,6 @@ export function ApplyControls({
   return (
     <div className="apply-controls">
       <button
-        type="button"
-        className="apply-button"
-        data-tone={state.tone}
-        data-sparkle-color={state.tone === 'busy' ? animationDraft.sparkleColor : undefined}
-        title={APPLY_BUTTON_TITLE}
-        aria-busy={state.tone === 'busy' || undefined}
-        disabled={disabled || state.disabled}
-        onClick={onApply}
-      >
-        {state.label}
-        {state.tone === 'busy' ? <ApplySparkles /> : null}
-      </button>
-      <button
         ref={buttonRef}
         type="button"
         className="icon-button"
@@ -157,6 +144,19 @@ export function ApplyControls({
       >
         <SlidersIcon />
       </button>
+      <button
+        type="button"
+        className="apply-button"
+        data-tone={state.tone}
+        data-sparkle-color={state.tone === 'busy' ? animationDraft.sparkleColor : undefined}
+        title={APPLY_BUTTON_TITLE}
+        aria-busy={state.tone === 'busy' || undefined}
+        disabled={disabled || state.disabled}
+        onClick={onApply}
+      >
+        {state.label}
+        {state.tone === 'busy' ? <ApplySparkles /> : null}
+      </button>
       {position
         ? createPortal(
             <div
@@ -164,7 +164,7 @@ export function ApplyControls({
               className="diff-options-menu"
               role="menu"
               aria-label="Apply options"
-              style={{ top: position.top, right: position.right }}
+              style={{ top: position.top, left: position.left }}
               onKeyDown={onMenuKeyDown}
               onClick={(e) => e.stopPropagation()}
             >
