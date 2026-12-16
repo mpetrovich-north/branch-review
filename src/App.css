@@ -1211,11 +1211,6 @@ pre,
   background: color-mix(in srgb, var(--control) 12%, var(--surface));
 }
 
-.dispatch-bulk:hover:not(:disabled) {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
 .dispatch-bulk-all {
   align-self: flex-start;
   margin-top: 0.45rem;

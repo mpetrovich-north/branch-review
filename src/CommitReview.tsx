@@ -34,7 +34,6 @@ import {
   setCommentAutoApplyPaused,
   setCommentDispatched,
   setCommentResolved,
-  setCommentsDispatched,
   setReviewed,
   addCommentReply,
   deleteCommentReply,
@@ -49,7 +48,6 @@ import {
   msUntilAutoDispatch,
 } from './commentApply'
 import { commentThreadReplies } from './commentThread'
-import { sendableOnCommit } from './comments'
 import { buildViewUrl, parseViewUrl } from './viewUrl'
 import {
   buildFileTree,
@@ -2644,7 +2642,6 @@ export function CommitReview({
     }
   }, [orderedFiles, commit.sha])
 
-  const sendableHere = sendableOnCommit(comments, commit.sha)
   const commitComments = comments.filter(
     (c) => c.kind === 'commit' && c.commitSha === commit.sha,
   )
@@ -2812,34 +2809,6 @@ export function CommitReview({
     }
   }
 
-  async function onDispatchMany(ids: string[]) {
-    if (ids.length === 0) return
-    setDispatchingCommentIds((prev) => {
-      const next = new Set(prev)
-      for (const id of ids) {
-        next.add(id)
-      }
-      return next
-    })
-    setBusy(true)
-    setError(null)
-    try {
-      const file = await setCommentsDispatched(ids, true)
-      onReviewFileChange(file)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to send comments to the agent')
-    } finally {
-      setDispatchingCommentIds((prev) => {
-        const next = new Set(prev)
-        for (const id of ids) {
-          next.delete(id)
-        }
-        return next
-      })
-      setBusy(false)
-    }
-  }
-
   async function onAutoApplyPause(id: string, paused: boolean) {
     setBusy(true)
     setError(null)
@@ -2954,19 +2923,6 @@ export function CommitReview({
                 <SealCheckIcon checked={reviewed} />
                 Reviewed
               </button>
-              {sendableHere.length > 0 && !autoApplyEnabled ? (
-                <button
-                  type="button"
-                  className="reviewed-toggle dispatch-bulk"
-                  title={`Send ${sendableHere.length} comment${sendableHere.length === 1 ? '' : 's'} on this commit to the agent`}
-                  aria-label={`Send ${sendableHere.length} comment${sendableHere.length === 1 ? '' : 's'} on this commit to the agent`}
-                  disabled={busy}
-                  onClick={() => void onDispatchMany(sendableHere.map((c) => c.id))}
-                >
-                  <AgentIcon />
-                  Send {sendableHere.length}
-                </button>
-              ) : null}
               <div className="commit-nav">
                 <button
                   type="button"

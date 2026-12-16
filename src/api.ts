@@ -314,10 +314,6 @@ export function updateComments(
   })
 }
 
-export function setCommentsDispatched(ids: string[], dispatched: boolean) {
-  return updateComments(ids, { dispatched })
-}
-
 export function removeComment(id: string) {
   return request<CommentsFile>(`/api/comments/${id}`, { method: 'DELETE' })
 }
