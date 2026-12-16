@@ -224,13 +224,13 @@ function buildCommitFilterOptions(
   return [
     {
       value: 'all',
-      label: `${totalCount} All`,
+      label: `All: ${totalCount}`,
       title: 'Show all commits',
       ariaLabel: `All, ${formatCommitCount(totalCount)}`,
     },
     {
       value: 'unreviewed',
-      label: `${unreviewedCount} Unreviewed`,
+      label: `Unreviewed: ${unreviewedCount}`,
       title: 'Show only unreviewed commits',
       ariaLabel: `Unreviewed, ${formatCommitCount(unreviewedCount)}`,
     },
