@@ -14,6 +14,7 @@ import {
   applyReviewFixes,
   saveConfig,
   setActiveRepoPath,
+  setReviewed,
 } from './api'
 import { countOpenCommentsBySha, hasMessageEdit } from './comments'
 import { CommentCount } from './CommentCount'
@@ -30,7 +31,7 @@ import {
 import { DiffStat } from './DiffStat'
 import { FileCount } from './FileCount'
 import { findRefreshedBase } from './branchRefresh'
-import { CheckIcon, RefreshIcon } from './icons'
+import { RefreshIcon, SealCheckIcon } from './icons'
 import type {
   ApplyDriver,
   Comment,
@@ -893,6 +894,16 @@ export default function App() {
     }
   }
 
+  async function toggleReviewed(sha: string) {
+    setError(null)
+    try {
+      const file = await setReviewed(sha, !reviewedSet.has(sha))
+      setReviewedShas(file.reviewedShas ?? [])
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to update reviewed state')
+    }
+  }
+
   async function changeApplyDriver(requested: ApplyDriver) {
     if (!ready) {
       return
@@ -1230,6 +1241,7 @@ export default function App() {
                         >
                           <ol>
                             {visibleCommits.map((c) => {
+                              const reviewed = reviewedSet.has(c.sha)
                               const commentCount = commentCountBySha.get(c.sha) ?? 0
                               const editedMessage = hasMessageEdit(messageEdits[c.sha])
                               const openCommentCount = editedMessage
@@ -1257,22 +1269,6 @@ export default function App() {
                                       {messageEdits[c.sha]?.subject ?? c.subject}
                                     </span>
                                   </button>
-                                  <span className="commit-row-aside">
-                                    <span className="commit-reviewed">
-                                      {reviewedSet.has(c.sha) ? (
-                                        <CheckIcon
-                                          className="commit-list-type-icon"
-                                          title="Reviewed"
-                                        />
-                                      ) : null}
-                                    </span>
-                                    <CommentCount
-                                      className="commit-list-comments"
-                                      count={commentCount}
-                                      title={commentCountTitle}
-                                      reserveSpace
-                                    />
-                                  </span>
                                   <span className="sha-row">
                                     <span className="sha-row-main">
                                       <CommitShaCopy sha={c.sha} shortSha={c.shortSha} />
@@ -1280,6 +1276,22 @@ export default function App() {
                                     <span className="commit-row-stats">
                                       <FileCount count={c.fileCount} />
                                       <DiffStat {...c.stats} />
+                                      <CommentCount count={commentCount} title={commentCountTitle} />
+                                      <button
+                                        type="button"
+                                        className={`commit-reviewed${reviewed ? ' is-reviewed' : ''}`}
+                                        title={reviewed ? 'Mark as not reviewed' : 'Mark as reviewed'}
+                                        aria-label={
+                                          reviewed ? 'Mark as not reviewed' : 'Mark as reviewed'
+                                        }
+                                        aria-pressed={reviewed}
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          void toggleReviewed(c.sha)
+                                        }}
+                                      >
+                                        <SealCheckIcon checked={reviewed} />
+                                      </button>
                                     </span>
                                   </span>
                                 </li>
@@ -1343,6 +1355,7 @@ export default function App() {
                 autoApplyEnabled={autoApplyEnabled}
                 messageEdit={messageEdits[selected.sha]}
                 reviewed={reviewedSet.has(selected.sha)}
+                commentCount={commentCountBySha.get(selected.sha) ?? 0}
                 onReviewFileChange={(file) => {
                   setComments(file.comments)
                   setMessageEdits(file.messageEdits ?? {})

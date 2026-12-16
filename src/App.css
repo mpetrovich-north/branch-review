@@ -610,7 +610,7 @@ pre,
   background: transparent;
   padding: 0.55rem 0.85rem;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 2.75rem;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto;
   gap: 0.3rem 0.5rem;
   cursor: pointer;
@@ -665,27 +665,26 @@ pre,
   cursor: pointer;
 }
 
-.commit-list .commit-row-aside {
-  /* Children are fixed slots in the row grid, so a check or comment count appearing never moves the title or SHA. */
-  display: contents;
-}
-
 .commit-list .commit-reviewed {
-  grid-column: 2;
-  grid-row: 1;
-  justify-self: end;
-  /* One line of subject text tall, so the check centers on the first title line. */
-  height: 1lh;
-  font-size: 0.85rem;
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
-  color: var(--status-added);
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
 }
 
-.commit-list .commit-reviewed .commit-list-type-icon {
-  width: 14px;
-  height: 14px;
+.commit-list .commit-reviewed:hover,
+.commit-list .commit-reviewed.is-reviewed {
+  color: var(--control);
+}
+
+.commit-list .commit-reviewed svg {
+  width: 16px;
+  height: 16px;
   flex-shrink: 0;
 }
 
@@ -717,15 +716,6 @@ pre,
   font-size: 0.7rem;
 }
 
-.commit-list-comments {
-  /* Spans both rows and centers, so it sits midway between the check and the diff stat. */
-  grid-column: 2;
-  grid-row: 1 / -1;
-  align-self: center;
-  justify-self: end;
-  height: 0.7rem;
-}
-
 .commit-list .sha-row .diff-stat,
 .commit-list-total .diff-stat {
   font-size: 0.7rem;
@@ -734,7 +724,7 @@ pre,
 
 .commit-list .commit-row-stats {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   flex-shrink: 0;
   gap: 0.6rem;
 }
@@ -1211,14 +1201,14 @@ pre,
 }
 
 .reviewed-toggle:hover:not(:disabled) {
-  color: var(--status-added);
-  border-color: var(--status-added);
+  color: var(--control);
+  border-color: var(--control);
 }
 
 .reviewed-toggle.is-reviewed {
-  color: var(--status-added);
-  border-color: color-mix(in srgb, var(--status-added) 55%, var(--border));
-  background: color-mix(in srgb, var(--status-added) 12%, var(--surface));
+  color: var(--control);
+  border-color: color-mix(in srgb, var(--control) 55%, var(--border));
+  background: color-mix(in srgb, var(--control) 12%, var(--surface));
 }
 
 .dispatch-bulk:hover:not(:disabled) {
@@ -1853,6 +1843,11 @@ pre,
   min-width: 2ch;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.commit-row-stats .comment-count-number,
+.commit-title-meta .comment-count-number {
+  min-width: 0;
 }
 
 .comment-count svg {

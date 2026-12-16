@@ -328,25 +328,22 @@ export function TrashIcon(props: IconProps) {
   )
 }
 
-export function CheckboxIcon({
+export function SealCheckIcon({
   checked = false,
   ...props
 }: IconProps & { checked?: boolean }) {
   return (
     <Svg {...props}>
-      <rect
-        x="2.25"
-        y="2.25"
-        width="11.5"
-        height="11.5"
-        rx="2"
+      <path
+        d="M15.00 8.00L14.70 8.66L13.98 9.19L13.23 9.59L12.80 9.99L12.82 10.58L13.07 11.39L13.21 12.27L12.95 12.95L12.27 13.21L11.39 13.07L10.58 12.82L9.99 12.80L9.59 13.23L9.19 13.98L8.66 14.70L8.00 15.00L7.34 14.70L6.81 13.98L6.41 13.23L6.01 12.80L5.42 12.82L4.61 13.07L3.73 13.21L3.05 12.95L2.79 12.27L2.93 11.39L3.18 10.58L3.20 9.99L2.77 9.59L2.02 9.19L1.30 8.66L1.00 8.00L1.30 7.34L2.02 6.81L2.77 6.41L3.20 6.01L3.18 5.42L2.93 4.61L2.79 3.73L3.05 3.05L3.73 2.79L4.61 2.93L5.42 3.18L6.01 3.20L6.41 2.77L6.81 2.02L7.34 1.30L8.00 1.00L8.66 1.30L9.19 2.02L9.59 2.77L9.99 3.20L10.58 3.18L11.39 2.93L12.27 2.79L12.95 3.05L13.21 3.73L13.07 4.61L12.82 5.42L12.80 6.01L13.23 6.41L13.98 6.81L14.70 7.34Z"
         stroke="currentColor"
         strokeWidth="1.25"
+        strokeLinejoin="round"
         fill={checked ? 'currentColor' : 'none'}
       />
       {checked ? (
         <path
-          d="M5.1 8.15 7.05 10.1 11 5.9"
+          d="M5.4 8.15 7.25 10 10.7 6.2"
           stroke="var(--surface)"
           strokeWidth="1.5"
           strokeLinecap="round"

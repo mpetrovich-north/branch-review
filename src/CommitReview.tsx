@@ -72,7 +72,6 @@ import {
   AgentIcon,
   ClockIcon,
   CheckIcon,
-  CheckboxIcon,
   CollapseAllIcon,
   CommentBubbleIcon,
   EditIcon,
@@ -81,6 +80,7 @@ import {
   FolderIcon,
   PauseIcon,
   PlusIcon,
+  SealCheckIcon,
   SidebarIcon,
   SpinnerIcon,
   StatusIcon,
@@ -177,6 +177,7 @@ type Props = {
   autoApplyEnabled: boolean
   messageEdit: MessageEdit | undefined
   reviewed: boolean
+  commentCount: number
   onReviewFileChange: (file: CommentsFile) => void
   initialFilePath?: string | null
   onFilePathChange?: (path: string | null) => void
@@ -2144,6 +2145,7 @@ export function CommitReview({
   autoApplyEnabled,
   messageEdit,
   reviewed,
+  commentCount,
   onReviewFileChange,
   initialFilePath,
   onFilePathChange,
@@ -2918,6 +2920,7 @@ export function CommitReview({
               <CommitShaCopy sha={commit.sha} shortSha={commit.shortSha} />
               <FileCount count={commit.fileCount} />
               <DiffStat {...sumDiffStats(files)} />
+              <CommentCount count={commentCount} />
             </p>
           </div>
           <div className="commit-toolbar">
@@ -2946,7 +2949,7 @@ export function CommitReview({
                 disabled={busy}
                 onClick={() => void toggleReviewed()}
               >
-                <CheckboxIcon checked={reviewed} />
+                <SealCheckIcon checked={reviewed} />
                 Reviewed
               </button>
               {sendableHere.length > 0 && !autoApplyEnabled ? (
