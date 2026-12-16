@@ -59,6 +59,12 @@ import {
 } from './fileTree'
 import { groupFilesByLayer } from './fileLayers'
 import { orderFilesForView } from './fileOrder'
+import {
+  computeScrollTop,
+  findScrollAnchor,
+  type ScrollAnchor,
+  type SectionTop,
+} from './scrollAnchor'
 import { classifyFile, groupFilesByType } from './fileTypes'
 import { useLayerConfig } from './useLayerConfig'
 import {
@@ -173,6 +179,15 @@ type Props = {
     canPrev?: boolean
     canNext?: boolean
   }
+}
+
+function measureFileSections(paths: string[]): SectionTop[] {
+  const sections: SectionTop[] = []
+  for (const path of paths) {
+    const el = document.getElementById(fileAnchorId(path))
+    if (el) sections.push({ path, top: el.getBoundingClientRect().top })
+  }
+  return sections
 }
 
 function fileAnchorId(path: string): string {
@@ -2335,6 +2350,56 @@ export function CommitReview({
       }),
     [orderedFiles, diffStrategies, strategyFiles, commit.sha],
   )
+
+  const viewPaths = useMemo(() => viewFiles.map((file) => file.path), [viewFiles])
+  const viewOrderKey = `${commit.sha}\0${viewPaths.join('\0')}`
+  const renderedViewRef = useRef({ sha: commit.sha, paths: viewPaths })
+  const reorderRef = useRef<{ orderKey: string; anchor: ScrollAnchor | null }>({
+    orderKey: viewOrderKey,
+    anchor: null,
+  })
+  // The DOM still holds the previous order during this render, so measure the file at the top of the viewport now.
+  if (reorderRef.current.orderKey !== viewOrderKey) {
+    const rendered = renderedViewRef.current
+    const headerBottom = commitPanelRef.current?.getBoundingClientRect().bottom ?? 0
+    const sections = rendered.sha === commit.sha ? measureFileSections(rendered.paths) : []
+    const anchor = findScrollAnchor(sections, headerBottom, SCROLL_SPY_SLOP)
+    reorderRef.current = { orderKey: viewOrderKey, anchor }
+  }
+
+  // Runs before paint: put the anchor file back at its offset under the sticky header after the diffs reorder.
+  useLayoutEffect(() => {
+    const anchor = reorderRef.current.anchor
+    reorderRef.current.anchor = null
+    renderedViewRef.current = { sha: commit.sha, paths: viewPaths }
+    if (!anchor) return
+    const anchorEl = document.getElementById(fileAnchorId(anchor.path))
+    if (!anchorEl) return
+
+    const diffFiles = commitReviewRef.current?.querySelector<HTMLElement>('.diff-files')
+    diffFiles?.style.setProperty('overflow-anchor', 'none')
+    scrollingToRef.current = anchor.path
+    const headerBottom = commitPanelRef.current?.getBoundingClientRect().bottom ?? 0
+    const scrollTop = window.scrollY
+    const nextScrollTop = computeScrollTop(
+      scrollTop,
+      anchor.offset,
+      anchorEl.getBoundingClientRect().top,
+      headerBottom,
+    )
+    if (Math.abs(nextScrollTop - scrollTop) >= 0.5) {
+      window.scrollTo({ top: nextScrollTop, behavior: 'instant' })
+    }
+
+    const topSection = findScrollAnchor(measureFileSections(viewPaths), headerBottom, SCROLL_SPY_SLOP)
+    if (topSection) setActivePath(topSection.path)
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (scrollingToRef.current === anchor.path) scrollingToRef.current = null
+        diffFiles?.style.removeProperty('overflow-anchor')
+      })
+    })
+  }, [viewPaths, commit.sha])
 
   function toggleShowWhitespace() {
     setShowWhitespace((prev) => {
