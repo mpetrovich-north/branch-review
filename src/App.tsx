@@ -27,6 +27,7 @@ import {
   type CommitFilter,
 } from './commitFilter'
 import { DiffStat } from './DiffStat'
+import { FileCount } from './FileCount'
 import { CheckboxIcon, CheckIcon } from './icons'
 import type {
   ApplyDriver,
@@ -1232,7 +1233,13 @@ export default function App() {
                                     <span className="sha-row-main">
                                       <CommitShaCopy sha={c.sha} shortSha={c.shortSha} />
                                     </span>
-                                    <DiffStat {...c.stats} />
+                                    <span className="commit-row-stats">
+                                      <FileCount
+                                        className="commit-list-file-count"
+                                        count={c.fileCount}
+                                      />
+                                      <DiffStat {...c.stats} className="commit-list-diff-stat" />
+                                    </span>
                                   </span>
                                 </li>
                               )

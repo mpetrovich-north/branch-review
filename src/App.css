@@ -764,6 +764,25 @@ pre,
   gap: 0.3rem;
 }
 
+.commit-list .commit-row-stats {
+  display: inline-flex;
+  align-items: baseline;
+  flex-shrink: 0;
+  gap: 0.6rem;
+}
+
+.commit-list .commit-list-file-count {
+  /* Fixed slot: 3 digits, gap and icon, so the diff stat never moves it. */
+  width: calc(3ch + 0.25rem + 12px);
+  justify-content: flex-end;
+}
+
+.commit-list .commit-list-diff-stat {
+  /* Fixed slot for "+99,999" and "−99,999", right-aligned, so the file count stays put. */
+  width: calc(14ch + 0.3rem);
+  justify-content: flex-end;
+}
+
 .commit-toolbar {
   display: flex;
   flex-direction: column;
@@ -1872,6 +1891,32 @@ pre,
 }
 
 .comment-count svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+}
+
+.file-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+
+.file-count.is-empty {
+  visibility: hidden;
+}
+
+.file-count-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.file-count svg {
   width: 12px;
   height: 12px;
   flex: 0 0 12px;
