@@ -984,6 +984,15 @@ pre,
   justify-content: flex-end;
 }
 
+.commit-edit-toolbar .draft-reset {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.6rem;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid transparent;
+}
+
 .compose-panel {
   box-sizing: border-box;
   padding: 10px;
