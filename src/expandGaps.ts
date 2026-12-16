@@ -4,7 +4,7 @@
  *
  * A gap is the run of unchanged lines hidden between two hunks (or after the
  * last hunk). A click on a dots row reveals lines from the end of the gap that
- * is nearest the diff. A plain click reveals a small step. ⌥/⇧-click reveals
+ * is nearest the diff. A plain click reveals a small step. ⌥-click reveals
  * the rest of that hidden run. The reveal state is two counts per gap: lines
  * revealed from the top of the gap (just below the hunk above) and from the
  * bottom (just above the hunk below).

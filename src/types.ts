@@ -182,7 +182,7 @@ export type DiffExpand = {
   edge: 'top' | 'bottom'
   /** How many lines a plain click reveals (capped at the expand step). */
   amount: number
-  /** How many lines are still hidden on this edge (⌥/⇧-click reveals all). */
+  /** How many lines are still hidden on this edge (⌥-click reveals all). */
   remaining: number
 }
 

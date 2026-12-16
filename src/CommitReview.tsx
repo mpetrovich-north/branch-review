@@ -1882,7 +1882,7 @@ function FileDiffSection({
                   const stepLabel = `Show ${amount} more ${amount === 1 ? 'line' : 'lines'}`
                   const label =
                     remaining > amount
-                      ? `${stepLabel} (⌥/⇧-click for all ${remaining})`
+                      ? `${stepLabel} (⌥-click for all ${remaining})`
                       : stepLabel
                   return (
                     <div
@@ -1893,17 +1893,16 @@ function FileDiffSection({
                       aria-label={label}
                       title={label}
                       onMouseDown={(e) => {
-                        // Shift-click would otherwise extend a text selection.
-                        if (e.shiftKey || e.altKey) e.preventDefault()
+                        if (e.altKey) e.preventDefault()
                       }}
                       onClick={(e) => {
-                        const reveal = e.altKey || e.shiftKey ? remaining : amount
+                        const reveal = e.altKey ? remaining : amount
                         void expandGap(gapFrom, edge, reveal)
                       }}
                       onKeyDown={(e) => {
                         if (e.key !== 'Enter' && e.key !== ' ') return
                         e.preventDefault()
-                        const reveal = e.altKey || e.shiftKey ? remaining : amount
+                        const reveal = e.altKey ? remaining : amount
                         void expandGap(gapFrom, edge, reveal)
                       }}
                     >
