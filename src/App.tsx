@@ -960,12 +960,12 @@ export default function App() {
                 No repos
               </option>
             ) : null}
-            <option value={CHANGE_DIRECTORY_VALUE}>Other...</option>
             {repos.map((r) => (
               <option key={r.path} value={r.path} title={r.path}>
                 {r.name}
               </option>
             ))}
+            <option value={CHANGE_DIRECTORY_VALUE}>Other...</option>
           </select>
         </div>
         <div className="field">
