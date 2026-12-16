@@ -58,6 +58,7 @@ import {
   type FileTreeNode,
 } from './fileTree'
 import { groupFilesByLayer } from './fileLayers'
+import { orderFilesForView } from './fileOrder'
 import { classifyFile, groupFilesByType } from './fileTypes'
 import { useLayerConfig } from './useLayerConfig'
 import {
@@ -2326,16 +2327,22 @@ export function CommitReview({
     }
   }
 
-  // Files as displayed: the chosen strategy's diff once loaded, else the default diff.
+  const layerConfig = useLayerConfig(fileListView === 'layer')
+  const orderedFiles = useMemo(
+    () => orderFilesForView(files, fileListView, layerConfig),
+    [files, fileListView, layerConfig],
+  )
+
+  // Files as displayed, in sidebar order: the chosen strategy's diff once loaded, else the default diff.
   const viewFiles = useMemo(
     () =>
-      files.map((file) => {
+      orderedFiles.map((file) => {
         const key = diffStrategyKey(file.path)
         const strategy = diffStrategies[key] ?? DEFAULT_DIFF_STRATEGY
         if (strategy === DEFAULT_DIFF_STRATEGY) return file
         return strategyFiles[`${key}\0${strategy}`] ?? file
       }),
-    [files, diffStrategies, strategyFiles, commit.sha],
+    [orderedFiles, diffStrategies, strategyFiles, commit.sha],
   )
 
   function toggleShowWhitespace() {
@@ -2430,7 +2437,6 @@ export function CommitReview({
 
   const fileTree = useMemo(() => buildFileTree(files), [files])
   const fileTypeGroups = useMemo(() => groupFilesByType(files), [files])
-  const layerConfig = useLayerConfig(fileListView === 'layer')
   const fileLayerSections = useMemo(() => {
     const groups = groupFilesByLayer(files, layerConfig)
     const sections = groups.map((group) => ({ label: group.name, files: group.files }))
@@ -2517,13 +2523,13 @@ export function CommitReview({
 
   const orderedReviewComments = useMemo(() => {
     const list: { id: string; path: string }[] = []
-    for (const file of files) {
+    for (const file of orderedFiles) {
       for (const id of commentsByFile.get(file.path) ?? []) {
         list.push({ id, path: file.path })
       }
     }
     return list
-  }, [files, commentsByFile])
+  }, [orderedFiles, commentsByFile])
 
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null)
 
@@ -2689,14 +2695,14 @@ export function CommitReview({
   }, [nameHover])
 
   useEffect(() => {
-    if (files.length === 0) return
+    if (orderedFiles.length === 0) return
 
     const updateActiveFromScroll = () => {
       if (scrollingToRef.current) return
       const stickyBottom =
         commitPanelRef.current?.getBoundingClientRect().bottom ?? 0
-      let current = files[0]!.path
-      for (const file of files) {
+      let current = orderedFiles[0]!.path
+      for (const file of orderedFiles) {
         const el = document.getElementById(fileAnchorId(file.path))
         if (!el) continue
         if (el.getBoundingClientRect().top <= stickyBottom + SCROLL_SPY_SLOP) {
@@ -2713,7 +2719,7 @@ export function CommitReview({
       window.removeEventListener('scroll', updateActiveFromScroll)
       window.removeEventListener('resize', updateActiveFromScroll)
     }
-  }, [files, commit.sha])
+  }, [orderedFiles, commit.sha])
 
   const sendableHere = sendableOnCommit(comments, commit.sha)
   const commitComments = comments.filter(
