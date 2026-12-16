@@ -59,9 +59,11 @@ import {
   CaretRightIcon,
   CheckIcon,
   CheckboxIcon,
+  CollapseAllIcon,
   CommentBubbleIcon,
   CommitIcon,
   EditIcon,
+  ExpandAllIcon,
   FileIcon,
   FolderIcon,
   PauseIcon,
@@ -1449,10 +1451,14 @@ function FileDiffSection({
   onNextComment,
   onFirstComment,
   dispatchingCommentIds,
+  expanded,
+  onExpandedChange,
 }: {
   file: DiffFile
   /** Commit the diff belongs to; used to load whole files for highlighting. */
   commitSha: string
+  expanded: boolean
+  onExpandedChange: (expanded: boolean) => void
   autoApplyEnabled: boolean
   dispatchingCommentIds: ReadonlySet<string>
   lineComments: LineComment[]
@@ -1516,14 +1522,15 @@ function FileDiffSection({
     DIFF_STRATEGY_OPTIONS.find((option) => option.value === diffStrategy)?.hint ?? ''
   const highlighted: LineTokens[] | null = useHighlightedDiff(displayFile, commitSha)
   const intraLineChanges = useMemo(() => findIntraLineChanges(displayFile.lines), [displayFile])
-  const [expanded, setExpanded] = useState(true)
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null)
   const fileSectionRef = useRef<HTMLElement | null>(null)
   const pinScrollOnCollapseRef = useRef(false)
+  const onExpandedChangeRef = useRef(onExpandedChange)
+  onExpandedChangeRef.current = onExpandedChange
 
   useEffect(() => {
     if (!focusCommentId || !fileCommentIds.includes(focusCommentId)) return
-    setExpanded(true)
+    onExpandedChangeRef.current(true)
     scrollToCommentElement(focusCommentId)
   }, [focusCommentId, fileCommentIds])
 
@@ -1536,10 +1543,8 @@ function FileDiffSection({
   }, [expanded])
 
   function toggleFileExpanded() {
-    setExpanded((prev) => {
-      if (prev) pinScrollOnCollapseRef.current = true
-      return !prev
-    })
+    if (expanded) pinScrollOnCollapseRef.current = true
+    onExpandedChange(!expanded)
   }
 
   const [lineSelect, setLineSelect] = useState<{
@@ -2078,6 +2083,9 @@ const FILE_LIST_WIDTH_DEFAULT = 260
 const FILE_LIST_WIDTH_MIN = 180
 const FILE_LIST_WIDTH_MAX = 480
 const FILE_LIST_RESIZE_STEP = 16
+const NO_COLLAPSED_PATHS: ReadonlySet<string> = new Set()
+
+type CollapsedFiles = { sha: string; paths: ReadonlySet<string> }
 
 function clampFileListWidth(width: number): number {
   const clamped = Math.min(
@@ -2144,6 +2152,14 @@ export function CommitReview({
     return files[0]?.path ?? ''
   })
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set())
+  // Keyed by commit so switching commits expands every file again.
+  const [collapsedFiles, setCollapsedFiles] = useState<CollapsedFiles>({
+    sha: commit.sha,
+    paths: NO_COLLAPSED_PATHS,
+  })
+  const collapsedPaths =
+    collapsedFiles.sha === commit.sha ? collapsedFiles.paths : NO_COLLAPSED_PATHS
+  const allFilesCollapsed = files.length > 0 && files.every((f) => collapsedPaths.has(f.path))
   const [draftLine, setDraftLine] = useState<DraftLine | null>(null)
   const [draftCommit, setDraftCommit] = useState(false)
   const [draftFilePath, setDraftFilePath] = useState<string | null>(null)
@@ -2506,6 +2522,20 @@ export function CommitReview({
     window.setTimeout(() => {
       if (scrollingToRef.current === path) scrollingToRef.current = null
     }, 700)
+  }
+
+  function toggleAllFilesCollapsed() {
+    const paths = allFilesCollapsed ? NO_COLLAPSED_PATHS : new Set(files.map((f) => f.path))
+    setCollapsedFiles({ sha: commit.sha, paths })
+  }
+
+  function setFileExpanded(path: string, expanded: boolean) {
+    setCollapsedFiles((prev) => {
+      const next = new Set(prev.sha === commit.sha ? prev.paths : NO_COLLAPSED_PATHS)
+      if (expanded) next.delete(path)
+      else next.add(path)
+      return { sha: commit.sha, paths: next }
+    })
   }
 
   function toggleDir(path: string) {
@@ -3001,6 +3031,16 @@ export function CommitReview({
           >
             <SidebarIcon />
           </button>
+          <button
+            type="button"
+            className="commit-view-button"
+            aria-label={allFilesCollapsed ? 'Expand all files' : 'Collapse all files'}
+            title={allFilesCollapsed ? 'Expand all files' : 'Collapse all files'}
+            disabled={files.length === 0}
+            onClick={toggleAllFilesCollapsed}
+          >
+            {allFilesCollapsed ? <ExpandAllIcon /> : <CollapseAllIcon />}
+          </button>
         </div>
       </section>
 
@@ -3065,6 +3105,8 @@ export function CommitReview({
                 key={`${commit.sha}:${file.path}`}
                 file={file}
                 commitSha={commit.sha}
+                expanded={!collapsedPaths.has(file.path)}
+                onExpandedChange={(expanded) => setFileExpanded(file.path, expanded)}
                 lineComments={lineComments.filter((c) => c.path === file.path)}
                 fileComments={comments.filter(
                   (c): c is FileComment =>

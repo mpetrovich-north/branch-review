@@ -829,9 +829,14 @@ pre,
   flex-shrink: 0;
 }
 
-.commit-view-button:hover {
+.commit-view-button:hover:not(:disabled) {
   color: var(--accent);
   border-color: var(--accent);
+}
+
+.commit-view-button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .commit-nav-index {

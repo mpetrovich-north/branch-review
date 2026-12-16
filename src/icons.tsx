@@ -244,6 +244,34 @@ export function SidebarIcon(props: IconProps) {
   )
 }
 
+export function CollapseAllIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path
+        d="M4.25 2.75 8 6.5l3.75-3.75M4.25 13.25 8 9.5l3.75 3.75"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  )
+}
+
+export function ExpandAllIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path
+        d="M4.25 6 8 2.25 11.75 6M4.25 10 8 13.75 11.75 10"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  )
+}
+
 export function EditIcon(props: IconProps) {
   return (
     <Svg {...props}>
