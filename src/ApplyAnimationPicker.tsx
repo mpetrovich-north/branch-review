@@ -1,32 +1,31 @@
-// Temporary: lets the user try the apply animations and pick one. Delete this file, its
-// use in ApplyControls and the "Temporary apply animations" block in App.css once one is chosen.
+// Temporary: lets the user preview the apply sparkles and pick their color. Delete the color
+// choice, the preview and the FAKE flag once the user is done with the draft.
 import { useEffect, useId, useRef, useState } from 'react'
 import { CheckIcon } from './icons'
 
-export type ApplyAnimation = 'rainbow' | 'sparkles' | 'glow'
+export type ApplySparkleColor = 'white' | 'yellow'
 
-const STORAGE_KEY = 'branch-review.applyAnimationDraft'
+const STORAGE_KEY = 'branch-review.applySparkleColorDraft'
 const PREVIEW_MS = 3000
 
 // Temporary: while true, the apply button only plays the animation and sends no apply request.
 export const FAKE_APPLY_FOR_ANIMATION_DRAFT = true
 
-const ANIMATION_OPTIONS: { value: ApplyAnimation; label: string }[] = [
-  { value: 'rainbow', label: 'Rainbow sweep' },
-  { value: 'sparkles', label: 'Sparkles' },
-  { value: 'glow', label: 'Shimmer border and glow' },
+const SPARKLE_COLOR_OPTIONS: { value: ApplySparkleColor; label: string }[] = [
+  { value: 'white', label: 'White' },
+  { value: 'yellow', label: 'Yellow' },
 ]
 
 export function useApplyAnimationDraft() {
-  const [animation, setAnimation] = useState<ApplyAnimation>(readStoredAnimation)
+  const [sparkleColor, setSparkleColor] = useState<ApplySparkleColor>(readStoredSparkleColor)
   const [previewing, setPreviewing] = useState(false)
   const previewTimer = useRef<number | undefined>(undefined)
 
   useEffect(() => () => window.clearTimeout(previewTimer.current), [])
 
-  function selectAnimation(next: ApplyAnimation) {
-    setAnimation(next)
-    writeStoredAnimation(next)
+  function selectSparkleColor(next: ApplySparkleColor) {
+    setSparkleColor(next)
+    writeStoredSparkleColor(next)
   }
 
   function startPreview() {
@@ -35,19 +34,20 @@ export function useApplyAnimationDraft() {
     previewTimer.current = window.setTimeout(() => setPreviewing(false), PREVIEW_MS)
   }
 
-  return { animation, previewing, selectAnimation, startPreview }
+  return { sparkleColor, previewing, selectSparkleColor, startPreview }
 }
 
 export function ApplyAnimationPicker({
-  animation,
-  onSelect,
+  sparkleColor,
+  onSelectSparkleColor,
   onPreview,
 }: {
-  animation: ApplyAnimation
-  onSelect: (animation: ApplyAnimation) => void
+  sparkleColor: ApplySparkleColor
+  onSelectSparkleColor: (color: ApplySparkleColor) => void
   onPreview: () => void
 }) {
   const labelId = useId()
+  const colorLabelId = useId()
 
   return (
     <>
@@ -56,22 +56,27 @@ export function ApplyAnimationPicker({
         <div id={labelId} className="diff-options-section-label">
           Animation (temporary)
         </div>
-        {ANIMATION_OPTIONS.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            role="menuitemradio"
-            aria-checked={animation === option.value}
-            className="diff-options-item"
-            tabIndex={-1}
-            onClick={() => onSelect(option.value)}
-          >
-            <span className="diff-options-check">
-              {animation === option.value ? <CheckIcon /> : null}
-            </span>
-            {option.label}
-          </button>
-        ))}
+        <div role="group" aria-labelledby={colorLabelId}>
+          <div id={colorLabelId} className="diff-options-section-label">
+            Sparkle color
+          </div>
+          {SPARKLE_COLOR_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="menuitemradio"
+              aria-checked={sparkleColor === option.value}
+              className="diff-options-item"
+              tabIndex={-1}
+              onClick={() => onSelectSparkleColor(option.value)}
+            >
+              <span className="diff-options-check">
+                {sparkleColor === option.value ? <CheckIcon /> : null}
+              </span>
+              {option.label}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           role="menuitem"
@@ -87,8 +92,7 @@ export function ApplyAnimationPicker({
   )
 }
 
-export function ApplySparkles({ animation }: { animation: ApplyAnimation }) {
-  if (animation !== 'sparkles') return null
+export function ApplySparkles() {
   return (
     <span className="apply-sparkles" aria-hidden="true">
       <i>✦</i>
@@ -101,19 +105,19 @@ export function ApplySparkles({ animation }: { animation: ApplyAnimation }) {
   )
 }
 
-function readStoredAnimation(): ApplyAnimation {
+function readStoredSparkleColor(): ApplySparkleColor {
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
-    const match = ANIMATION_OPTIONS.find((option) => option.value === stored)
-    return match?.value ?? 'rainbow'
+    const match = SPARKLE_COLOR_OPTIONS.find((option) => option.value === stored)
+    return match?.value ?? 'yellow'
   } catch {
-    return 'rainbow'
+    return 'yellow'
   }
 }
 
-function writeStoredAnimation(animation: ApplyAnimation): void {
+function writeStoredSparkleColor(color: ApplySparkleColor): void {
   try {
-    localStorage.setItem(STORAGE_KEY, animation)
+    localStorage.setItem(STORAGE_KEY, color)
   } catch {
     /* ignore */
   }

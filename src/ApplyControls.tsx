@@ -140,14 +140,14 @@ export function ApplyControls({
         type="button"
         className="apply-button"
         data-tone={state.tone}
-        data-animation={state.tone === 'busy' ? animationDraft.animation : undefined}
+        data-sparkle-color={state.tone === 'busy' ? animationDraft.sparkleColor : undefined}
         title={APPLY_BUTTON_TITLE}
         aria-busy={state.tone === 'busy' || undefined}
         disabled={disabled || state.disabled}
         onClick={FAKE_APPLY_FOR_ANIMATION_DRAFT ? animationDraft.startPreview : onApply}
       >
         {state.label}
-        {state.tone === 'busy' ? <ApplySparkles animation={animationDraft.animation} /> : null}
+        {state.tone === 'busy' ? <ApplySparkles /> : null}
       </button>
       <button
         ref={buttonRef}
@@ -210,8 +210,8 @@ export function ApplyControls({
                 ))}
               </div>
               <ApplyAnimationPicker
-                animation={animationDraft.animation}
-                onSelect={animationDraft.selectAnimation}
+                sparkleColor={animationDraft.sparkleColor}
+                onSelectSparkleColor={animationDraft.selectSparkleColor}
                 onPreview={animationDraft.startPreview}
               />
             </div>,
