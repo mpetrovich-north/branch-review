@@ -2,7 +2,7 @@
 
 Local GitHub-style UI to review commits on a branch one at a time and leave comments on a commit, a file, a diff line, or a contiguous line range. Comments are stored as JSON under `.branch-review/` in the target repository.
 
-Comments can be applied by an agent. Pick **Cursor Agent** or **Claude Code** and the server runs that CLI for you. See [Set up an agent](#set-up-an-agent) and [docs/AUTO_APPLY.md](docs/AUTO_APPLY.md).
+Comments can be applied by an agent. Pick **Cursor** or **Claude** and the server runs that CLI for you. See [Set up an agent](#set-up-an-agent) and [docs/AUTO_APPLY.md](docs/AUTO_APPLY.md).
 
 <img width="1624" height="1061" alt="Screenshot 2026-09-18 at 12 40 47" src="https://github.com/user-attachments/assets/72bcc9a5-011e-4a52-83a9-6f155a88a0ec" />
 
@@ -59,8 +59,8 @@ Then choose the agent next to **Auto apply comments with** in the sidebar:
 
 | Agent | Who runs the agent | Needs |
 | --- | --- | --- |
-| Cursor Agent | The server runs `cursor-agent` in an isolated worktree | Cursor CLI, signed in (`agent login`) |
-| Claude Code | The server runs `claude -p` in an isolated worktree | Claude Code CLI, signed in (`claude`) |
+| Cursor | The server runs `cursor-agent` in an isolated worktree | Cursor CLI, signed in (`agent login`) |
+| Claude | The server runs `claude -p` in an isolated worktree | Claude Code CLI, signed in (`claude`) |
 
 If you choose nothing, the app uses the first agent that is ready. The full guide, the flags, the checkbox, a custom command hook, and troubleshooting are in [docs/AUTO_APPLY.md](docs/AUTO_APPLY.md).
 

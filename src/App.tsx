@@ -32,6 +32,7 @@ import type {
   MetaResponse,
   RepoInfo,
 } from './types'
+import { shortAgentLabel } from './agentLabels'
 import { isInternalReviewBranch } from './internal-branches'
 import { parseViewUrl, replaceViewUrl } from './viewUrl'
 import './App.css'
@@ -925,15 +926,11 @@ export default function App() {
             disabled={!ready || savingConfig}
             onChange={(e) => void changeApplyDriver(e.target.value as ApplyDriver)}
           >
-            {(['cursor', 'claude'] as const).map((driver) => {
-              const status = applyDrivers?.drivers.find((entry) => entry.driver === driver)
-              const label = status?.label ?? (driver === 'cursor' ? 'Cursor Agent' : 'Claude Code')
-              return (
-                <option key={driver} value={driver}>
-                  {status && !status.installed ? `${label} (not installed)` : label}
-                </option>
-              )
-            })}
+            {(['cursor', 'claude'] as const).map((driver) => (
+              <option key={driver} value={driver}>
+                {shortAgentLabel(driver)}
+              </option>
+            ))}
           </select>
         </div>
         {driverHint ? <p className="apply-driver-hint">{driverHint}</p> : null}

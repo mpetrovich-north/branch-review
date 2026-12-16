@@ -6,8 +6,8 @@ Two agents can do this work. You choose one in the sidebar, next to **Auto apply
 
 | Agent | Who runs the agent | Best for |
 | --- | --- | --- |
-| Cursor Agent | The branch-review server runs `cursor-agent` | Cursor users who want it hands-off |
-| Claude Code | The branch-review server runs `claude -p` | Claude users who want it hands-off |
+| Cursor | The branch-review server runs `cursor-agent` | Cursor users who want it hands-off |
+| Claude | The branch-review server runs `claude -p` | Claude users who want it hands-off |
 
 ## Set up in two steps
 
