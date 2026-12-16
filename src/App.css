@@ -134,10 +134,6 @@ pre,
   font-size: 0.85rem;
 }
 
-.sep {
-  margin: 0 0.4rem;
-}
-
 .branch-controls {
   position: relative;
   z-index: 1;
@@ -145,7 +141,7 @@ pre,
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
-  padding: 0.55rem 0.85rem 0.85rem;
+  padding: 0.55rem 0.85rem 1rem;
   border-bottom: 0;
 }
 
@@ -501,6 +497,11 @@ pre,
   box-shadow: none;
 }
 
+.commit-list .commit-list-section-heading {
+  flex: 0 0 auto;
+  padding: 0 0.85rem;
+}
+
 .commit-list-count {
   flex: 0 0 auto;
   position: relative;
@@ -611,7 +612,7 @@ pre,
   display: grid;
   grid-template-columns: minmax(0, 1fr) 2.75rem;
   grid-template-rows: auto auto;
-  gap: 0.5rem 0.5rem;
+  gap: 0.3rem 0.5rem;
   cursor: pointer;
   color: color-mix(in srgb, var(--text) 72%, var(--muted));
 }
@@ -1016,13 +1017,13 @@ pre,
 }
 
 .commit-title-block .meta {
-  margin: 0.3rem 0 0;
+  margin: 0.15rem 0 0;
   /* Line up with the subject text, which sits inside .commit-display-content padding + border. */
   padding-left: calc(0.35rem + 1px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.15rem 0;
+  gap: 0.15rem 0.85rem;
   font-size: 0.8rem;
 }
 
@@ -1918,6 +1919,16 @@ pre,
   background: var(--surface-muted);
 }
 
+.diff-file-header .icon-button:not([aria-expanded='true']),
+.diff-file-header .commit-view-button {
+  background: color-mix(in srgb, var(--surface) 50%, transparent);
+}
+
+.diff-file-header .icon-button:hover:not(:disabled),
+.diff-file-header .commit-view-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-muted));
+}
+
 .diff-file-actions {
   display: flex;
   align-items: center;
@@ -1932,42 +1943,6 @@ pre,
   align-items: center;
   gap: 0.35rem;
   min-width: 0;
-}
-
-.diff-file-toggle {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.25rem;
-  height: 1.25rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  line-height: 0;
-}
-
-.diff-file-toggle:hover {
-  color: var(--accent);
-  background: transparent;
-}
-
-.diff-file-toggle-icon {
-  display: block;
-  width: 14px;
-  height: 14px;
-  flex: 0 0 auto;
-  /* Point down when expanded. */
-  transform: rotate(90deg);
-}
-
-.diff-file-toggle-icon.is-collapsed {
-  /* Point right when collapsed. */
-  transform: rotate(0deg);
 }
 
 .diff-file-title .status,
@@ -2679,18 +2654,17 @@ pre,
 }
 
 .apply-controls {
-  display: grid;
+  display: flex;
   grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  column-gap: 0.5rem;
+  gap: 0.5rem;
   align-items: center;
+  margin-top: 0.7rem;
   min-width: 0;
 }
 
 .apply-button {
   position: relative;
-  grid-column: 2;
-  width: 100%;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 1.6rem;
   padding: 0.2rem 0.55rem;

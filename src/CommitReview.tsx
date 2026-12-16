@@ -97,6 +97,7 @@ import {
 } from './expandGaps'
 import { countFileDiffStats, DiffStat, sumDiffStats } from './DiffStat'
 import { CommentCount } from './CommentCount'
+import { FileCount } from './FileCount'
 import {
   commentStartLine,
   isCommentAnchorRow,
@@ -735,18 +736,6 @@ function commentDisplayRange(
     lo = i
   }
   return { lo, hi }
-}
-
-function formatCommitTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    second: '2-digit',
-    timeZoneName: 'short',
-  })
 }
 
 function isCommentResolved(comment: Comment): boolean {
@@ -1796,26 +1785,13 @@ function FileDiffSection({
         <div className="diff-file-title">
           <button
             type="button"
-            className="diff-file-toggle"
+            className="commit-view-button"
             aria-expanded={expanded}
             aria-label={expanded ? 'Collapse file' : 'Expand file'}
             title={expanded ? 'Collapse file' : 'Expand file'}
             onClick={toggleFileExpanded}
           >
-            <svg
-              className={`diff-file-toggle-icon${expanded ? '' : ' is-collapsed'}`}
-              viewBox="0 0 16 16"
-              aria-hidden="true"
-            >
-              <path
-                d="M6.5 3.25 11 8l-4.5 4.75"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            {expanded ? <CollapseAllIcon /> : <ExpandAllIcon />}
           </button>
           <span className={`status status-${file.status}`}>
             <StatusIcon status={file.status} />
@@ -2940,15 +2916,12 @@ export function CommitReview({
             />
             <p className="meta commit-title-meta">
               <CommitShaCopy sha={commit.sha} shortSha={commit.shortSha} />
-              <span className="sep">·</span>
-              {commit.authorName}
-              <span className="sep">·</span>
-              {formatCommitTime(commit.authoredAt)}
+              <FileCount count={commit.fileCount} />
+              <DiffStat {...sumDiffStats(files)} />
             </p>
           </div>
           <div className="commit-toolbar">
             <div className="commit-nav-group">
-              <DiffStat {...sumDiffStats(files)} />
               <button
                 type="button"
                 className="comment-bubble"

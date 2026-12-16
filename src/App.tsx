@@ -1196,6 +1196,9 @@ export default function App() {
                 <p className="empty">Loading repository…</p>
               ) : !ready ? null : (
                 <>
+                  <h2 className="file-type-heading commit-list-section-heading">
+                    Commits
+                  </h2>
                   {commits.length === 0 ? (
                     <p className="empty">No commits ahead of the base branch.</p>
                   ) : (
