@@ -66,6 +66,7 @@ import {
   FolderIcon,
   PauseIcon,
   PlusIcon,
+  SidebarIcon,
   SpinnerIcon,
   StatusIcon,
   TrashIcon,
@@ -2985,6 +2986,20 @@ export function CommitReview({
             </div>
           ) : null}
         </div>
+
+        <div className="commit-view-toolbar">
+          <button
+            type="button"
+            className="commit-view-button"
+            aria-expanded={!fileListCollapsed}
+            aria-controls="file-list-body"
+            aria-label={fileListCollapsed ? 'Show files' : 'Hide files'}
+            title={fileListCollapsed ? 'Show files' : 'Hide files'}
+            onClick={() => setFileListCollapsed(!fileListCollapsed)}
+          >
+            <SidebarIcon />
+          </button>
+        </div>
       </section>
 
       <div
@@ -2993,63 +3008,9 @@ export function CommitReview({
       >
         <aside className={`file-list${fileListCollapsed ? ' is-collapsed' : ''}`}>
           <div className="file-list-heading">
-            {fileListCollapsed ? (
-              <button
-                type="button"
-                className="file-list-toggle"
-                aria-expanded={false}
-                aria-label="Show files"
-                title="Show files"
-                onClick={() => setFileListCollapsed(false)}
-              >
-                <svg
-                  className="file-list-toggle-icon"
-                  viewBox="0 0 16 16"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M6.5 3.25 11 8l-4.5 4.75"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-                <span className="visually-hidden">Show files</span>
-              </button>
-            ) : (
-              <>
-                <h3>
-                  {files.length} {files.length === 1 ? 'file' : 'files'}
-                </h3>
-                <button
-                  type="button"
-                  className="file-list-toggle"
-                  aria-expanded={true}
-                  aria-controls="file-list-body"
-                  aria-label="Hide files"
-                  title="Hide files"
-                  onClick={() => setFileListCollapsed(true)}
-                >
-                  <svg
-                    className="file-list-toggle-icon"
-                    viewBox="0 0 16 16"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M9.5 3.25 5 8l4.5 4.75"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                  <span className="visually-hidden">Hide files</span>
-                </button>
-              </>
-            )}
+            <h3>
+              {files.length} {files.length === 1 ? 'file' : 'files'}
+            </h3>
           </div>
           {!fileListCollapsed ? (
             <>
