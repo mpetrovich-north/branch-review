@@ -879,14 +879,6 @@ pre,
   margin-top: -0.85rem;
 }
 
-.commit-sticky-sentinel {
-  height: 1px;
-  margin: 0;
-  padding: 0;
-  pointer-events: none;
-  visibility: hidden;
-}
-
 .commit-message-panel {
   /* Text measure is set on mono descendants so `ch` matches the body font. */
   position: sticky;
@@ -906,14 +898,6 @@ pre,
   justify-content: space-between;
   gap: 1rem;
   align-items: flex-start;
-}
-
-.commit-message-panel.is-stuck .commit-message-header {
-  align-items: center;
-}
-
-.commit-message-panel.is-stuck .commit-title-meta {
-  display: none;
 }
 
 .commit-title-block {
@@ -1184,24 +1168,6 @@ pre,
   margin-top: 0.7rem;
   font-family: var(--mono);
   font-size: 0.8rem;
-}
-
-/* Sit near where the meta line was; keep a slim gap so edit outlines do not touch. */
-.commit-message-panel.is-stuck .commit-message-content {
-  margin-top: 0;
-}
-
-.commit-message-panel.is-stuck .commit-display-subject .commit-display-content {
-  padding-bottom: 0.15rem;
-}
-
-.commit-message-panel.is-stuck .commit-display-body .commit-display-content {
-  padding-top: 0.15rem;
-}
-
-/* Clear the header action row when meta is hidden; leave description tight. */
-.commit-message-panel.is-stuck .commit-message-comments {
-  margin-top: 0.45rem;
 }
 
 /* Description left; comment on the right, capped so it does not span the row. */
