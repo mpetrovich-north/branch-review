@@ -1501,9 +1501,24 @@ pre,
   align-items: center;
   gap: 0.5rem;
   flex: 0 0 auto;
+  position: relative;
+  z-index: 3;
   min-width: 0;
   min-height: 2.35rem;
   padding: 0.55rem 0.5rem 0.45rem 0;
+  background: var(--surface);
+  box-shadow: none;
+  transition: box-shadow 0.15s ease;
+}
+
+.file-list-heading.is-scrolled {
+  box-shadow: 0 6px 10px -6px color-mix(in srgb, #000 28%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .file-list-heading.is-scrolled {
+    box-shadow: 0 6px 10px -6px color-mix(in srgb, #000 55%, transparent);
+  }
 }
 
 .file-list.is-collapsed {

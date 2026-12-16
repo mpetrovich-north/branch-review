@@ -2164,6 +2164,8 @@ export function CommitReview({
   const commitPanelRef = useRef<HTMLElement>(null)
   const commitStuckSentinelRef = useRef<HTMLDivElement>(null)
   const [commitStuck, setCommitStuck] = useState(false)
+  const fileListBodyRef = useRef<HTMLDivElement>(null)
+  const [fileListScrolled, setFileListScrolled] = useState(false)
   const [nameHover, setNameHover] = useState<NameHover | null>(null)
   const [fileListWidth, setFileListWidth] = useState(readStoredFileListWidth)
   const [resizingFileList, setResizingFileList] = useState(false)
@@ -2607,6 +2609,10 @@ export function CommitReview({
   useEffect(() => {
     onFilePathChange?.(activePath || null)
   }, [activePath, onFilePathChange])
+
+  useEffect(() => {
+    setFileListScrolled((fileListBodyRef.current?.scrollTop ?? 0) > 0)
+  }, [commit.sha, files, fileListView, fileListCollapsed, expandedDirs])
 
   useEffect(() => {
     if (!nameHover) return
@@ -3092,7 +3098,7 @@ export function CommitReview({
         style={{ '--file-list-width': `${fileListWidth}px` } as CSSProperties}
       >
         <aside className={`file-list${fileListCollapsed ? ' is-collapsed' : ''}`}>
-          <div className="file-list-heading">
+          <div className={`file-list-heading${fileListScrolled ? ' is-scrolled' : ''}`}>
             <FileListViewSwitcher view={fileListView} onChange={setFileListView} />
             <h3>
               {files.length} {files.length === 1 ? 'file' : 'files'}
@@ -3102,8 +3108,12 @@ export function CommitReview({
             <>
               <div
                 id="file-list-body"
+                ref={fileListBodyRef}
                 className="file-list-body"
-                onScroll={() => setNameHover(null)}
+                onScroll={(e) => {
+                  setNameHover(null)
+                  setFileListScrolled(e.currentTarget.scrollTop > 0)
+                }}
               >
                 {files.length === 0 ? (
                   <p className="empty">No files in this commit.</p>
