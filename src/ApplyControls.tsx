@@ -1,6 +1,11 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { shortAgentLabel } from './agentLabels'
+import {
+  ApplyAnimationPicker,
+  ApplySparkles,
+  useApplyAnimationDraft,
+} from './ApplyAnimationPicker'
 import { buildApplyButtonState } from './applyButtonState'
 import { CheckIcon, SlidersIcon } from './icons'
 import type { ApplyDriver } from './types'
@@ -41,7 +46,12 @@ export function ApplyControls({
   const menuRef = useRef<HTMLDivElement | null>(null)
   const agentLabelId = useId()
   const open = position !== null
-  const state = buildApplyButtonState({ autoApply, unresolvedCount, applying })
+  const animationDraft = useApplyAnimationDraft()
+  const state = buildApplyButtonState({
+    autoApply,
+    unresolvedCount,
+    applying: applying || animationDraft.previewing,
+  })
 
   useEffect(() => {
     if (!open) return
@@ -129,12 +139,14 @@ export function ApplyControls({
         type="button"
         className="apply-button"
         data-tone={state.tone}
+        data-animation={state.tone === 'busy' ? animationDraft.animation : undefined}
         title={APPLY_BUTTON_TITLE}
         aria-busy={state.tone === 'busy' || undefined}
         disabled={disabled || state.disabled}
         onClick={onApply}
       >
         {state.label}
+        {state.tone === 'busy' ? <ApplySparkles animation={animationDraft.animation} /> : null}
       </button>
       <button
         ref={buttonRef}
@@ -196,6 +208,11 @@ export function ApplyControls({
                   </button>
                 ))}
               </div>
+              <ApplyAnimationPicker
+                animation={animationDraft.animation}
+                onSelect={animationDraft.selectAnimation}
+                onPreview={animationDraft.startPreview}
+              />
             </div>,
             document.body,
           )

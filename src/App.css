@@ -2692,6 +2692,7 @@ pre,
 }
 
 .apply-button {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 1.6rem;
@@ -2734,6 +2735,149 @@ pre,
 @keyframes apply-button-pulse {
   50% {
     opacity: 0.6;
+  }
+}
+
+/* Temporary apply animations: remove with ApplyAnimationPicker once one is chosen. */
+.apply-button[data-animation='rainbow'] {
+  border-color: transparent;
+  background: linear-gradient(
+    90deg,
+    #ff9aa2,
+    #ffd29a,
+    #fff3a0,
+    #a8f0b0,
+    #9ad8ff,
+    #c3a8ff,
+    #ff9aa2
+  );
+  background-size: 240px 100%;
+  background-repeat: repeat-x;
+  color: #1f2328;
+  animation: apply-rainbow-sweep 1.6s linear infinite;
+}
+
+@keyframes apply-rainbow-sweep {
+  to {
+    background-position: 240px 0;
+  }
+}
+
+.apply-button[data-animation='sparkles'] {
+  overflow: visible;
+  border-color: color-mix(in srgb, var(--edit-mark) 55%, transparent);
+  background: var(--edit-mark-bg);
+  color: var(--edit-mark);
+  animation: none;
+}
+
+.apply-sparkles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.apply-sparkles i {
+  position: absolute;
+  font-style: normal;
+  font-size: 0.8rem;
+  line-height: 1;
+  color: var(--edit-mark);
+  opacity: 0;
+  animation: apply-sparkle-twinkle 1.2s ease-in-out infinite;
+}
+
+.apply-sparkles i:nth-child(1) {
+  left: 4%;
+  top: -22%;
+  animation-delay: 0s;
+}
+
+.apply-sparkles i:nth-child(2) {
+  left: 24%;
+  top: 58%;
+  animation-delay: 0.4s;
+}
+
+.apply-sparkles i:nth-child(3) {
+  left: 46%;
+  top: -28%;
+  animation-delay: 0.8s;
+}
+
+.apply-sparkles i:nth-child(4) {
+  left: 66%;
+  top: 52%;
+  animation-delay: 0.2s;
+}
+
+.apply-sparkles i:nth-child(5) {
+  left: 86%;
+  top: -20%;
+  animation-delay: 0.6s;
+}
+
+.apply-sparkles i:nth-child(6) {
+  left: 94%;
+  top: 46%;
+  animation-delay: 1s;
+}
+
+@keyframes apply-sparkle-twinkle {
+  0%,
+  100% {
+    opacity: 0;
+    transform: scale(0.3) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2) rotate(45deg);
+  }
+}
+
+.apply-button[data-animation='glow'] {
+  padding: calc(0.2rem - 1px) calc(0.55rem - 1px);
+  border-width: 2px;
+  border-color: transparent;
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    linear-gradient(90deg, #f6c343, #ff7a59, #c04bff, #4aa8ff, #f6c343) border-box;
+  background-size:
+    100% 100%,
+    200px 100%;
+  background-repeat: no-repeat, repeat-x;
+  color: var(--text);
+  animation:
+    apply-glow-march 1.4s linear infinite,
+    apply-glow-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes apply-glow-march {
+  to {
+    background-position:
+      0 0,
+      200px 0;
+  }
+}
+
+@keyframes apply-glow-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, #f6c343 0%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 10px 1px color-mix(in srgb, #f6c343 65%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apply-button[data-animation] {
+    animation: apply-button-pulse 2s ease-in-out infinite;
+  }
+
+  .apply-sparkles i {
+    animation: none;
+    opacity: 1;
   }
 }
 
