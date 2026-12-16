@@ -147,6 +147,21 @@ pre,
   border-bottom: 0;
 }
 
+.branch-controls .branch-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.3rem 0.5rem;
+  align-items: center;
+}
+
+.branch-controls .branch-fields .field {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-width: 0;
+}
+
 .branch-controls .field {
   display: flex;
   flex-direction: column;

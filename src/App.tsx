@@ -848,60 +848,62 @@ export default function App() {
 
   const branchControls = (
     <div className="branch-controls">
-      <div className="field">
-        <label htmlFor="repo-path">Repo</label>
-        <select
-          id="repo-path"
-          value={repoPath ?? ''}
-          onChange={(e) => {
-            void onRepoChange(e.target.value)
-          }}
-        >
-          {noRepos ? (
-            <option value="" disabled>
-              No repos
-            </option>
-          ) : null}
-          <option value={CHANGE_DIRECTORY_VALUE}>Change directory…</option>
-          {repos.map((r) => (
-            <option key={r.path} value={r.path} title={r.path}>
-              {r.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="field">
-        <label htmlFor="review-branch">Review branch</label>
-        <select
-          id="review-branch"
-          value={reviewDraft}
-          onChange={(e) => {
-            baseLockedRef.current = false
-            setReviewDraft(e.target.value)
-          }}
-          disabled={!meta}
-        >
-          {reviewDraft === REVIEW_BRANCH_PLACEHOLDER ? (
-            <option value={REVIEW_BRANCH_PLACEHOLDER} disabled>
-              Select branch
-            </option>
-          ) : null}
-          <BranchOptionGroups local={reviewOptions.local} remote={reviewOptions.remote} />
-        </select>
-      </div>
-      <div className="field">
-        <label htmlFor="base-branch">Compare to</label>
-        <select
-          id="base-branch"
-          value={baseDraft}
-          onChange={(e) => {
-            baseLockedRef.current = true
-            setBaseDraft(e.target.value)
-          }}
-          disabled={!meta}
-        >
-          <BranchOptionGroups local={baseOptions.local} remote={baseOptions.remote} />
-        </select>
+      <div className="branch-fields">
+        <div className="field">
+          <label htmlFor="repo-path">Repo</label>
+          <select
+            id="repo-path"
+            value={repoPath ?? ''}
+            onChange={(e) => {
+              void onRepoChange(e.target.value)
+            }}
+          >
+            {noRepos ? (
+              <option value="" disabled>
+                No repos
+              </option>
+            ) : null}
+            <option value={CHANGE_DIRECTORY_VALUE}>Change directory…</option>
+            {repos.map((r) => (
+              <option key={r.path} value={r.path} title={r.path}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="review-branch">Branch</label>
+          <select
+            id="review-branch"
+            value={reviewDraft}
+            onChange={(e) => {
+              baseLockedRef.current = false
+              setReviewDraft(e.target.value)
+            }}
+            disabled={!meta}
+          >
+            {reviewDraft === REVIEW_BRANCH_PLACEHOLDER ? (
+              <option value={REVIEW_BRANCH_PLACEHOLDER} disabled>
+                Select branch
+              </option>
+            ) : null}
+            <BranchOptionGroups local={reviewOptions.local} remote={reviewOptions.remote} />
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="base-branch">Base</label>
+          <select
+            id="base-branch"
+            value={baseDraft}
+            onChange={(e) => {
+              baseLockedRef.current = true
+              setBaseDraft(e.target.value)
+            }}
+            disabled={!meta}
+          >
+            <BranchOptionGroups local={baseOptions.local} remote={baseOptions.remote} />
+          </select>
+        </div>
       </div>
       <label className="commit-filter-toggle auto-apply-toggle">
         <input
