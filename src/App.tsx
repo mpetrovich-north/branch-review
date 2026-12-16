@@ -37,6 +37,9 @@ import { isInternalReviewBranch } from './internal-branches'
 import { parseViewUrl, replaceViewUrl } from './viewUrl'
 import './App.css'
 
+const AUTO_APPLY_TOOLTIP =
+  'When this is on, a new comment is sent to the agent by itself after a short delay. The agent then changes your code to fix it. When this is off, a comment is sent only when you send it or click "Apply comments".'
+
 /** One line under the agent picker, or null when nothing needs fixing. */
 function applyDriverHint(status: DriverStatus | undefined): string | null {
   if (!status) {
@@ -931,10 +934,14 @@ export default function App() {
       </div>
       <div className="field">
         <div className="auto-apply-row">
-          <label className="commit-filter-toggle auto-apply-toggle">
+          <label
+            className="commit-filter-toggle auto-apply-toggle"
+            title={AUTO_APPLY_TOOLTIP}
+          >
             <input
               type="checkbox"
               className="visually-hidden"
+              title={AUTO_APPLY_TOOLTIP}
               checked={autoApplyEnabled}
               disabled={!ready}
               onChange={(e) => void toggleAutoApply(e.target.checked)}
