@@ -29,3 +29,51 @@ test('inferStackBaseBranch ignores branch-review/auto-apply as a stacked parent'
   assert.ok(suggestion)
   assert.equal(suggestion.baseBranch, 'feat/stack-parent')
 })
+test('inferStackBaseBranch when the upstream branch diverged from the review branch then suggests the default branch', async (t) => {
+  let fixture: Fixture | undefined
+  t.after(async () => {
+    await fixture?.cleanup()
+  })
+
+  fixture = await createFixtureRepo()
+  const { repoPath } = fixture
+  await commitOnNewBranch(repoPath, 'feat/old-parent', 'main', 'old-parent.txt')
+  await git(repoPath, ['branch', '--set-upstream-to=feat/old-parent', 'feat/sum'])
+
+  const suggestion = await inferStackBaseBranch(repoPath, 'feat/sum')
+
+  assert.ok(suggestion)
+  assert.equal(suggestion.baseBranch, 'main')
+  assert.equal(suggestion.kind, 'default')
+})
+
+test('inferStackBaseBranch when the upstream branch is an ancestor of the review branch then suggests the upstream branch', async (t) => {
+  let fixture: Fixture | undefined
+  t.after(async () => {
+    await fixture?.cleanup()
+  })
+
+  fixture = await createFixtureRepo()
+  const { repoPath } = fixture
+  await git(repoPath, ['branch', 'feat/parent', 'main'])
+  await git(repoPath, ['branch', '--set-upstream-to=feat/parent', 'feat/sum'])
+
+  const suggestion = await inferStackBaseBranch(repoPath, 'feat/sum')
+
+  assert.ok(suggestion)
+  assert.equal(suggestion.baseBranch, 'feat/parent')
+  assert.equal(suggestion.kind, 'upstream')
+})
+
+async function commitOnNewBranch(
+  repoPath: string,
+  branch: string,
+  from: string,
+  fileName: string,
+): Promise<void> {
+  await git(repoPath, ['checkout', '--quiet', '-b', branch, from])
+  await writeFile(`${repoPath}/${fileName}`, `${branch}\n`, 'utf8')
+  await git(repoPath, ['add', fileName])
+  await git(repoPath, ['commit', '--quiet', '-m', `Commit on ${branch}`])
+  await git(repoPath, ['checkout', '--quiet', 'feat/sum'])
+}

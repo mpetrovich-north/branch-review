@@ -708,7 +708,12 @@ export async function inferStackBaseBranch(
       await git(repoPath, ['rev-parse', '--abbrev-ref', `${reviewBranch}@{upstream}`])
     ).trim()
     const name = upstream.replace(/^origin\//, '')
-    if (name && name !== reviewBranch && (await branchExists(repoPath, name))) {
+    const isUsable =
+      name &&
+      name !== reviewBranch &&
+      (await branchExists(repoPath, name)) &&
+      (name === defaultBranch || (await isAncestorOf(repoPath, name, reviewSha)))
+    if (isUsable) {
       return {
         baseBranch: name,
         kind: name === defaultBranch ? 'default' : 'upstream',
@@ -782,3 +787,16 @@ export async function inferStackBaseBranch(
   }
 }
 
+async function isAncestorOf(
+  repoPath: string,
+  branch: string,
+  sha: string,
+): Promise<boolean> {
+  try {
+    const tip = await resolveCommitish(repoPath, branch)
+    await git(repoPath, ['merge-base', '--is-ancestor', tip, sha])
+    return true
+  } catch {
+    return false
+  }
+}
