@@ -70,6 +70,8 @@ import { classifyFile, groupFilesByType } from './fileTypes'
 import { useLayerConfig } from './useLayerConfig'
 import {
   AgentIcon,
+  CaretLeftIcon,
+  CaretRightIcon,
   ClockIcon,
   CheckIcon,
   CollapseAllIcon,
@@ -2968,22 +2970,26 @@ export function CommitReview({
               <div className="commit-nav">
                 <button
                   type="button"
-                  className="btn ghost"
+                  className="commit-view-button"
+                  title="Previous commit"
+                  aria-label="Previous commit"
                   disabled={!(nav.canPrev ?? nav.index > 0)}
                   onClick={nav.onPrev}
                 >
-                  Previous
+                  <CaretLeftIcon />
                 </button>
                 <span className="commit-nav-index">
                   {nav.index + 1} / {nav.total}
                 </span>
                 <button
                   type="button"
-                  className="btn ghost"
+                  className="commit-view-button"
+                  title="Next commit"
+                  aria-label="Next commit"
                   disabled={!(nav.canNext ?? (nav.index >= 0 && nav.index < nav.total - 1))}
                   onClick={nav.onNext}
                 >
-                  Next
+                  <CaretRightIcon />
                 </button>
               </div>
             </div>
