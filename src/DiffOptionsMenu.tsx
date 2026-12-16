@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { CheckIcon, SlidersIcon } from './icons'
 import type { DiffStrategy } from './types'
-import { DEFAULT_DIFF_STRATEGY, DIFF_STRATEGY_OPTIONS } from './types'
+import { DIFF_STRATEGY_OPTIONS } from './types'
 
 const MENU_GAP_PX = 4
 
@@ -25,7 +25,6 @@ export function DiffOptionsMenu({
   const styleLabelId = useId()
   const whitespaceLabelId = useId()
   const open = position !== null
-  const isCustomized = diffStrategy !== DEFAULT_DIFF_STRATEGY || !showWhitespace
 
   useEffect(() => {
     if (!open) return
@@ -114,7 +113,7 @@ export function DiffOptionsMenu({
       <button
         ref={buttonRef}
         type="button"
-        className={`icon-button${isCustomized ? ' is-active' : ''}${open ? ' is-open' : ''}`}
+        className="icon-button"
         title="Diff options"
         aria-label="Diff options"
         aria-haspopup="menu"

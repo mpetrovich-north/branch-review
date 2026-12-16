@@ -1290,11 +1290,14 @@ pre,
   flex-shrink: 0;
 }
 
-.icon-button:hover,
-.icon-button.is-open,
-.icon-button.is-active {
+.icon-button:hover {
   color: var(--accent);
   border-color: var(--accent);
+}
+
+.icon-button[aria-expanded='true'] {
+  color: var(--text);
+  background: var(--select-bg);
 }
 
 .diff-options-menu {
