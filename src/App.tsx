@@ -274,6 +274,7 @@ export default function App() {
   const [commitFilter, setCommitFilter] = useState<CommitFilter>(readStoredCommitFilter)
   const hydrated = useRef(false)
   const configSaveGen = useRef(0)
+  const autoApplyToggleInFlight = useRef(false)
   const preferShaRef = useRef<string | null>(parseViewUrl().commitSha)
   /** When true, do not overwrite baseDraft from suggest-base (saved or user-picked). */
   const baseLockedRef = useRef(false)
@@ -802,8 +803,15 @@ export default function App() {
       window.alert(missingAgentMessage(chosenDriver))
       return
     }
-    setSavingConfig(true)
+    if (autoApplyToggleInFlight.current) {
+      return
+    }
+    autoApplyToggleInFlight.current = true
     setError(null)
+    const previous = meta?.config?.autoApply
+    setMeta((current) =>
+      current?.config ? { ...current, config: { ...current.config, autoApply: checked } } : current,
+    )
     try {
       const { config } = await saveConfig({
         baseBranch: baseDraft.trim(),
@@ -814,9 +822,14 @@ export default function App() {
       })
       setMeta((current) => (current ? { ...current, config } : current))
     } catch (e) {
+      setMeta((current) =>
+        current?.config
+          ? { ...current, config: { ...current.config, autoApply: previous } }
+          : current,
+      )
       setError(e instanceof Error ? e.message : 'Failed to update auto-apply')
     } finally {
-      setSavingConfig(false)
+      autoApplyToggleInFlight.current = false
     }
   }
 
