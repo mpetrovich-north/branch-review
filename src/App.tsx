@@ -29,6 +29,7 @@ import {
 } from './commitFilter'
 import { DiffStat } from './DiffStat'
 import { FileCount } from './FileCount'
+import { findRefreshedBase } from './branchRefresh'
 import { CheckIcon, RefreshIcon } from './icons'
 import type {
   ApplyDriver,
@@ -768,11 +769,26 @@ export default function App() {
       if (getActiveRepoPath() !== requestedRepo) return
       setMeta((m) => (m ? { ...m, branches } : m))
       if (allRemoteBranches) setAllRemoteBranches(branches.remote)
+      if (button === 'base') await reselectBase(requestedRepo)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to refresh branches')
     } finally {
       setRefreshingBranches(null)
     }
+  }
+
+  async function reselectBase(requestedRepo: string | null) {
+    const reviewBranch = reviewDraft.trim()
+    if (!reviewBranch) return
+    const { suggestedBase } = await fetchSuggestedBase(reviewBranch)
+    if (getActiveRepoPath() !== requestedRepo) return
+    const refreshedBase = findRefreshedBase(suggestedBase, baseDraft)
+    if (refreshedBase) selectBase(refreshedBase)
+  }
+
+  function selectBase(base: string) {
+    baseLockedRef.current = true
+    setBaseDraft(base)
   }
 
   async function changeScanDirectory() {
@@ -1051,8 +1067,7 @@ export default function App() {
                 void loadAllRemoteBranches()
                 return
               }
-              baseLockedRef.current = true
-              setBaseDraft(e.target.value)
+              selectBase(e.target.value)
             }}
             disabled={!meta || loadingAllRemotes}
           >
