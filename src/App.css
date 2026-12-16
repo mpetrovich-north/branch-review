@@ -172,7 +172,7 @@ pre,
 .branch-controls label {
   font-family: var(--mono);
   font-size: 0.68rem;
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
@@ -2686,7 +2686,6 @@ pre,
 }
 
 .branch-controls .auto-apply-toggle {
-  font-weight: 400;
   letter-spacing: normal;
   text-transform: none;
 }
