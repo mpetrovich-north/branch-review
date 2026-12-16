@@ -223,7 +223,7 @@ function buildCommitFilterOptions(
   return [
     {
       value: 'all',
-      label: `All: ${totalCount}`,
+      label: `All ${totalCount}`,
       title: 'Show all commits',
       ariaLabel: `All, ${formatCommitCount(totalCount)}`,
     },
