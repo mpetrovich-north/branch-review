@@ -1459,6 +1459,7 @@ pre,
 .diff-file {
   background: transparent;
   border: 0;
+  border-left: 1px solid var(--border);
   border-radius: 0;
   overflow: visible;
   min-width: 0;
