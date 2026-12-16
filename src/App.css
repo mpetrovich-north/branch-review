@@ -23,6 +23,7 @@
   --edit-hover-bg: #fff8c5;
   --edit-mark-bg: #f5e08a;
   --edit-mark: #9a6700;
+  --apply-ready-text: #5a3b00;
   --danger: #cf222e;
   --status-added: #1a7f37;
   --status-modified: #9a6700;
@@ -72,6 +73,7 @@
     --edit-hover-bg: #3a3420;
     --edit-mark-bg: #5c4d24;
     --edit-mark: #e3b341;
+    --apply-ready-text: #fff0b8;
     --danger: #f85149;
     --status-added: #3fb950;
     --status-modified: #d4a72c;
@@ -2690,13 +2692,13 @@ pre,
 
 .apply-button:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.75;
 }
 
 .apply-button[data-tone='ready'] {
   border-color: color-mix(in srgb, var(--edit-mark) 55%, transparent);
   background: var(--edit-mark-bg);
-  color: var(--edit-mark);
+  color: var(--apply-ready-text);
 }
 
 .apply-button[data-tone='ready']:hover:not(:disabled) {
