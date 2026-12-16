@@ -1764,13 +1764,12 @@ function FileDiffSection({
           <DiffStat {...countFileDiffStats(displayFile)} />
           <button
             type="button"
-            className="comment-bubble"
+            className="icon-button"
             title="Comment on this file"
             aria-label="Comment on this file"
             onClick={() => onStartFileComment(file.path)}
           >
             <CommentBubbleIcon />
-            Comment
           </button>
           <DiffOptionsMenu
             diffStrategy={diffStrategy}

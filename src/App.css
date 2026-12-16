@@ -1275,7 +1275,7 @@ pre,
   height: 14px;
 }
 
-.diff-options-button {
+.icon-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1290,9 +1290,9 @@ pre,
   flex-shrink: 0;
 }
 
-.diff-options-button:hover,
-.diff-options-button.is-open,
-.diff-options-button.is-active {
+.icon-button:hover,
+.icon-button.is-open,
+.icon-button.is-active {
   color: var(--accent);
   border-color: var(--accent);
 }

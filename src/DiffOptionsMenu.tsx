@@ -114,7 +114,7 @@ export function DiffOptionsMenu({
       <button
         ref={buttonRef}
         type="button"
-        className={`diff-options-button${isCustomized ? ' is-active' : ''}${open ? ' is-open' : ''}`}
+        className={`icon-button${isCustomized ? ' is-active' : ''}${open ? ' is-open' : ''}`}
         title="Diff options"
         aria-label="Diff options"
         aria-haspopup="menu"
