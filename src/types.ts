@@ -154,6 +154,7 @@ export type CommitSummary = {
   authoredAt: string
   isMerge: boolean
   stats: DiffStatCounts
+  fileCount: number
 }
 
 export type DiffStatCounts = {

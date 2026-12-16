@@ -28,6 +28,7 @@ function commit(sha: string, subject: string, body = ''): CommitSummary {
     authoredAt: '2024-01-01T00:00:00Z',
     isMerge: false,
     stats: { added: 0, removed: 0 },
+    fileCount: 0,
   }
 }
 

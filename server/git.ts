@@ -166,26 +166,34 @@ export type CommitSummary = {
   authoredAt: string
   isMerge: boolean
   stats: DiffStatCounts
+  fileCount: number
 }
 
-function parseNumstatLines(lines: string[]): DiffStatCounts {
+type CommitNumstat = {
+  stats: DiffStatCounts
+  fileCount: number
+}
+
+function parseNumstatLines(lines: string[]): CommitNumstat {
   let added = 0
   let removed = 0
+  let fileCount = 0
   for (const line of lines) {
     const trimmed = line.trim()
     if (!trimmed) continue
+    fileCount += 1
     const [addRaw, delRaw] = trimmed.split('\t')
     if (addRaw && addRaw !== '-') added += Number(addRaw)
     if (delRaw && delRaw !== '-') removed += Number(delRaw)
   }
-  return { added, removed }
+  return { stats: { added, removed }, fileCount }
 }
 
 async function listCommitStatsBySha(
   repoPath: string,
   baseSha: string,
   reviewSha: string,
-): Promise<Map<string, DiffStatCounts>> {
+): Promise<Map<string, CommitNumstat>> {
   const stdout = await git(repoPath, [
     'log',
     '--reverse',
@@ -193,7 +201,7 @@ async function listCommitStatsBySha(
     '--format=%x1e%H',
     `${baseSha}..${reviewSha}`,
   ])
-  const map = new Map<string, DiffStatCounts>()
+  const map = new Map<string, CommitNumstat>()
   for (const chunk of stdout.split('\x1e')) {
     const lines = chunk.split('\n').map((l) => l.trim()).filter(Boolean)
     if (lines.length === 0) continue
@@ -226,6 +234,7 @@ export async function listCommitsNotInBase(
     const [sha, shortSha, subject, body, authorName, authorEmail, authoredAt, parents] =
       record.split('\x1f')
     const parentCount = (parents ?? '').trim().split(/\s+/).filter(Boolean).length
+    const numstat = statsBySha.get(sha!) ?? { stats: { added: 0, removed: 0 }, fileCount: 0 }
     return {
       sha,
       shortSha,
@@ -235,7 +244,8 @@ export async function listCommitsNotInBase(
       authorEmail,
       authoredAt,
       isMerge: parentCount > 1,
-      stats: statsBySha.get(sha!) ?? { added: 0, removed: 0 },
+      stats: numstat.stats,
+      fileCount: numstat.fileCount,
     }
   })
 }
