@@ -1494,9 +1494,9 @@ function FileTypeList({
 }
 
 const FILE_LIST_VIEW_OPTIONS: { view: FileListView; label: string; title: string }[] = [
-  { view: 'layer', label: 'Layer', title: 'Group files by layer' },
-  { view: 'type', label: 'Type', title: 'Group files by type' },
   { view: 'directory', label: 'Dir', title: 'Show files as a directory tree' },
+  { view: 'type', label: 'Type', title: 'Group files by type' },
+  { view: 'layer', label: 'Layer', title: 'Group files by layer' },
 ]
 
 function FileListViewSwitcher({
@@ -3191,10 +3191,10 @@ export function CommitReview({
       >
         <aside className={`file-list${fileListCollapsed ? ' is-collapsed' : ''}`}>
           <div className="file-list-heading">
+            <FileListViewSwitcher view={fileListView} onChange={setFileListView} />
             <h3>
               {files.length} {files.length === 1 ? 'file' : 'files'}
             </h3>
-            <FileListViewSwitcher view={fileListView} onChange={setFileListView} />
           </div>
           {!fileListCollapsed ? (
             <>
