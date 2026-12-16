@@ -590,13 +590,14 @@ export default function App() {
     }
   }, [selectedSha, repoPath])
 
+  const localBranches = meta?.branches.local
   const reviewOptions = useMemo(
     () =>
       partitionBranchOptions(
-        meta?.branches,
+        localBranches ? { local: localBranches, remote: [] } : undefined,
         reviewDraft && reviewDraft !== REVIEW_BRANCH_PLACEHOLDER ? reviewDraft : null,
       ),
-    [meta?.branches, reviewDraft],
+    [localBranches, reviewDraft],
   )
 
   const baseOptions = useMemo(
