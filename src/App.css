@@ -2705,18 +2705,6 @@ pre,
   background: color-mix(in srgb, var(--edit-mark) 22%, var(--edit-mark-bg));
 }
 
-.apply-button {
-  --sparkle-color: var(--edit-mark);
-  --sparkle-outline:
-    0 0 1px color-mix(in srgb, #000 60%, transparent),
-    0 0 3px color-mix(in srgb, #000 35%, transparent);
-}
-
-/* Temporary: remove the white option with the sparkle color choice in ApplyAnimationPicker. */
-.apply-button[data-sparkle-color='white'] {
-  --sparkle-color: #fff;
-}
-
 .apply-button[data-tone='busy'] {
   overflow: visible;
 }
@@ -2732,8 +2720,10 @@ pre,
   font-style: normal;
   font-size: 0.8rem;
   line-height: 1;
-  color: var(--sparkle-color);
-  text-shadow: var(--sparkle-outline);
+  color: #fff;
+  text-shadow:
+    0 0 1px color-mix(in srgb, #000 60%, transparent),
+    0 0 3px color-mix(in srgb, #000 35%, transparent);
   opacity: 0;
   animation: apply-sparkle-twinkle 1.2s ease-in-out infinite;
 }
@@ -2787,8 +2777,8 @@ pre,
 }
 
 @media (prefers-color-scheme: dark) {
-  .apply-button {
-    --sparkle-outline: none;
+  .apply-sparkles i {
+    text-shadow: none;
   }
 }
 
