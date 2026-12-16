@@ -295,10 +295,10 @@ export default function App() {
 
   const loadReviewData = useCallback(async () => {
     const [commitRes, commentRes] = await Promise.all([fetchCommits(), fetchComments()])
-    setCommits(commitRes.commits)
-    setComments(commentRes.comments)
-    setMessageEdits(commentRes.messageEdits ?? {})
-    setReviewedShas(commentRes.reviewedShas ?? [])
+    setCommits(keepPreviousIfEqual(commitRes.commits))
+    setComments(keepPreviousIfEqual(commentRes.comments))
+    setMessageEdits(keepPreviousIfEqual(commentRes.messageEdits ?? {}))
+    setReviewedShas(keepPreviousIfEqual(commentRes.reviewedShas ?? []))
     setSelectedSha((prev) => {
       const fromUrl = matchCommitSha(commitRes.commits, preferShaRef.current)
       if (fromUrl) return fromUrl
@@ -1390,4 +1390,10 @@ export default function App() {
       </div>
     </div>
   )
+}
+
+/** State updater that keeps the previous value when the polled data did not change, so the poll skips a re-render. */
+function keepPreviousIfEqual<T>(next: T): (prev: T) => T {
+  const nextKey = JSON.stringify(next)
+  return (prev) => (JSON.stringify(prev) === nextKey ? prev : next)
 }
