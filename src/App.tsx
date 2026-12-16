@@ -14,7 +14,7 @@ import {
   saveConfig,
   setActiveRepoPath,
 } from './api'
-import { isCommentResolved } from './comments'
+import { countOpenCommentsBySha, hasMessageEdit } from './comments'
 import { CommitReview } from './CommitReview'
 import { DiffStat } from './DiffStat'
 import {
@@ -567,14 +567,10 @@ export default function App() {
 
   const reviewedSet = useMemo(() => new Set(reviewedShas), [reviewedShas])
 
-  const commentCountBySha = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const comment of comments) {
-      if (isCommentResolved(comment)) continue
-      counts.set(comment.commitSha, (counts.get(comment.commitSha) ?? 0) + 1)
-    }
-    return counts
-  }, [comments])
+  const commentCountBySha = useMemo(
+    () => countOpenCommentsBySha(comments, messageEdits),
+    [comments, messageEdits],
+  )
 
   const visibleCommits = useMemo(
     () =>
@@ -1163,6 +1159,17 @@ export default function App() {
                               if (!showReviewed && reviewedSet.has(c.sha)) return null
                               if (!showMerges && c.isMerge) return null
                               const commentCount = commentCountBySha.get(c.sha) ?? 0
+                              const editedMessage = hasMessageEdit(messageEdits[c.sha])
+                              const openCommentCount = editedMessage
+                                ? commentCount - 1
+                                : commentCount
+                              const commentCountTitle = editedMessage
+                                ? openCommentCount > 0
+                                  ? `${openCommentCount} comment${
+                                      openCommentCount === 1 ? '' : 's'
+                                    }, commit message edited`
+                                  : 'Commit message edited'
+                                : `${commentCount} comment${commentCount === 1 ? '' : 's'}`
                               return (
                                 <li key={c.sha}>
                                   <button
@@ -1203,9 +1210,7 @@ export default function App() {
                                         {commentCount > 0 ? (
                                           <span
                                             className="commit-list-comments"
-                                            title={`${commentCount} comment${
-                                              commentCount === 1 ? '' : 's'
-                                            }`}
+                                            title={commentCountTitle}
                                           >
                                               <CommentBubbleIcon solid />
                                             <span>{commentCount}</span>
