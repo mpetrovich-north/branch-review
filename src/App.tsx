@@ -18,6 +18,13 @@ import { countOpenCommentsBySha, hasMessageEdit } from './comments'
 import { CommentCount } from './CommentCount'
 import { CommitReview } from './CommitReview'
 import { CommitShaCopy } from './CommitShaCopy'
+import { SegmentedControl, type SegmentedOption } from './SegmentedControl'
+import {
+  countUnreviewed,
+  filterCommits,
+  parseCommitFilter,
+  type CommitFilter,
+} from './commitFilter'
 import { DiffStat } from './DiffStat'
 import { CheckboxIcon, CheckIcon } from './icons'
 import type {
@@ -191,6 +198,35 @@ function writeStoredCommitsCollapsed(collapsed: boolean): void {
   }
 }
 
+const COMMIT_FILTER_KEY = 'branch-review.commitFilter'
+
+function readStoredCommitFilter(): CommitFilter {
+  try {
+    return parseCommitFilter(localStorage.getItem(COMMIT_FILTER_KEY))
+  } catch {
+    return parseCommitFilter(null)
+  }
+}
+
+function writeStoredCommitFilter(filter: CommitFilter): void {
+  try {
+    localStorage.setItem(COMMIT_FILTER_KEY, filter)
+  } catch {
+    /* ignore */
+  }
+}
+
+function buildCommitFilterOptions(unreviewedCount: number): SegmentedOption<CommitFilter>[] {
+  return [
+    { value: 'all', label: 'All', title: 'Show all commits' },
+    {
+      value: 'unreviewed',
+      label: `${unreviewedCount} unreviewed`,
+      title: 'Show only unreviewed commits',
+    },
+  ]
+}
+
 export default function App() {
   const [repos, setRepos] = useState<RepoInfo[]>([])
   const [repoPath, setRepoPath] = useState<string | null>(null)
@@ -218,8 +254,7 @@ export default function App() {
     () => parseViewUrl().filePath,
   )
   const [commitsScrolled, setCommitsScrolled] = useState(false)
-  const [showReviewed, setShowReviewed] = useState(true)
-  const [showMerges, setShowMerges] = useState(true)
+  const [commitFilter, setCommitFilter] = useState<CommitFilter>(readStoredCommitFilter)
   const hydrated = useRef(false)
   const configSaveGen = useRef(0)
   const preferShaRef = useRef<string | null>(parseViewUrl().commitSha)
@@ -561,14 +596,19 @@ export default function App() {
   )
 
   const visibleCommits = useMemo(
-    () =>
-      commits.filter((c) => {
-        if (!showReviewed && reviewedSet.has(c.sha)) return false
-        if (!showMerges && c.isMerge) return false
-        return true
-      }),
-    [commits, reviewedSet, showMerges, showReviewed],
+    () => filterCommits(commits, commitFilter, reviewedSet),
+    [commits, commitFilter, reviewedSet],
   )
+
+  const commitFilterOptions = useMemo(
+    () => buildCommitFilterOptions(countUnreviewed(commits, reviewedSet)),
+    [commits, reviewedSet],
+  )
+
+  function changeCommitFilter(filter: CommitFilter) {
+    setCommitFilter(filter)
+    writeStoredCommitFilter(filter)
+  }
 
   const deepLinkPinnedSha =
     selectedSha &&
@@ -1092,31 +1132,12 @@ export default function App() {
                       <div
                         className={`commit-list-count${commitsScrolled ? ' is-scrolled' : ''}`}
                       >
-                        <span className="commit-list-filters">
-                          <label
-                            className="commit-filter-toggle"
-                            title="Show reviewed commits"
-                          >
-                            <input
-                              type="checkbox"
-                              className="visually-hidden"
-                              checked={showReviewed}
-                              onChange={(e) => setShowReviewed(e.target.checked)}
-                            />
-                            <CheckboxIcon checked={showReviewed} />
-                            Reviewed
-                          </label>
-                          <label className="commit-filter-toggle" title="Show merge commits">
-                            <input
-                              type="checkbox"
-                              className="visually-hidden"
-                              checked={showMerges}
-                              onChange={(e) => setShowMerges(e.target.checked)}
-                            />
-                            <CheckboxIcon checked={showMerges} />
-                            Merges
-                          </label>
-                        </span>
+                        <SegmentedControl
+                          value={commitFilter}
+                          options={commitFilterOptions}
+                          label="Commit filter"
+                          onChange={changeCommitFilter}
+                        />
                         <span className="commit-list-totals">
                           <span>
                             {commits.length} {commits.length === 1 ? 'commit' : 'commits'}
@@ -1134,9 +1155,7 @@ export default function App() {
                           }}
                         >
                           <ol>
-                            {commits.map((c) => {
-                              if (!showReviewed && reviewedSet.has(c.sha)) return null
-                              if (!showMerges && c.isMerge) return null
+                            {visibleCommits.map((c) => {
                               const commentCount = commentCountBySha.get(c.sha) ?? 0
                               const editedMessage = hasMessageEdit(messageEdits[c.sha])
                               const openCommentCount = editedMessage

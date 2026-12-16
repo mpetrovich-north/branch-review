@@ -543,11 +543,19 @@ pre,
   }
 }
 
-.commit-list-filters {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.65rem;
-  flex-shrink: 0;
+.commit-list-count .segmented-control {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.commit-list-count .segmented-control button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.commit-list-count .segmented-control button:first-child {
+  flex: 0 0 auto;
 }
 
 .commit-list-totals {
