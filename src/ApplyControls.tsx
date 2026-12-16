@@ -1,12 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { shortAgentLabel } from './agentLabels'
-import {
-  ApplyAnimationPicker,
-  ApplySparkles,
-  FAKE_APPLY_FOR_ANIMATION_DRAFT,
-  useApplyAnimationDraft,
-} from './ApplyAnimationPicker'
+import { ApplyAnimationPicker, ApplySparkles, useApplyAnimationDraft } from './ApplyAnimationPicker'
 import { buildApplyButtonState } from './applyButtonState'
 import { CheckIcon, SlidersIcon } from './icons'
 import type { ApplyDriver } from './types'
@@ -144,7 +139,7 @@ export function ApplyControls({
         title={APPLY_BUTTON_TITLE}
         aria-busy={state.tone === 'busy' || undefined}
         disabled={disabled || state.disabled}
-        onClick={FAKE_APPLY_FOR_ANIMATION_DRAFT ? animationDraft.startPreview : onApply}
+        onClick={onApply}
       >
         {state.label}
         {state.tone === 'busy' ? <ApplySparkles /> : null}

@@ -1,5 +1,5 @@
 // Temporary: lets the user preview the apply sparkles and pick their color. Delete the color
-// choice, the preview and the FAKE flag once the user is done with the draft.
+// choice and the preview once the user is done with the draft.
 import { useEffect, useId, useRef, useState } from 'react'
 import { CheckIcon } from './icons'
 
@@ -7,9 +7,6 @@ export type ApplySparkleColor = 'white' | 'yellow'
 
 const STORAGE_KEY = 'branch-review.applySparkleColorDraft'
 const PREVIEW_MS = 3000
-
-// Temporary: while true, the apply button only plays the animation and sends no apply request.
-export const FAKE_APPLY_FOR_ANIMATION_DRAFT = true
 
 const SPARKLE_COLOR_OPTIONS: { value: ApplySparkleColor; label: string }[] = [
   { value: 'white', label: 'White' },
