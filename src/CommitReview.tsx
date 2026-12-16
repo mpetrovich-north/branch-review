@@ -2198,8 +2198,6 @@ export function CommitReview({
   const scrollingToRef = useRef<string | null>(null)
   const commitReviewRef = useRef<HTMLDivElement>(null)
   const commitPanelRef = useRef<HTMLElement>(null)
-  const commitStuckSentinelRef = useRef<HTMLDivElement>(null)
-  const [commitStuck, setCommitStuck] = useState(false)
   const fileListBodyRef = useRef<HTMLDivElement>(null)
   const [fileListScrolled, setFileListScrolled] = useState(false)
   const [nameHover, setNameHover] = useState<NameHover | null>(null)
@@ -2537,30 +2535,6 @@ export function CommitReview({
     const ro = new ResizeObserver(sync)
     ro.observe(panel)
     return () => ro.disconnect()
-  }, [commit.sha])
-
-  // Re-measure after stuck styles (meta hide) apply, same frame as paint.
-  useLayoutEffect(() => {
-    const panel = commitPanelRef.current
-    const root = commitReviewRef.current
-    if (!panel || !root) return
-    root.style.setProperty(
-      '--commit-header-sticky-height',
-      `${Math.floor(panel.getBoundingClientRect().height)}px`,
-    )
-  }, [commitStuck])
-
-  useEffect(() => {
-    const sentinel = commitStuckSentinelRef.current
-    if (!sentinel) return
-    const io = new IntersectionObserver(
-      ([entry]) => {
-        setCommitStuck(!(entry?.isIntersecting ?? true))
-      },
-      { threshold: 0 },
-    )
-    io.observe(sentinel)
-    return () => io.disconnect()
   }, [commit.sha])
 
   function clearDrafts() {
@@ -2953,15 +2927,7 @@ export function CommitReview({
 
   return (
     <div className="commit-review" ref={commitReviewRef}>
-      <div
-        ref={commitStuckSentinelRef}
-        className="commit-sticky-sentinel"
-        aria-hidden="true"
-      />
-      <section
-        className={`commit-message-panel${commitStuck ? ' is-stuck' : ''}`}
-        ref={commitPanelRef}
-      >
+      <section className="commit-message-panel" ref={commitPanelRef}>
         <div className="commit-message-header">
           <div className="commit-title-block">
             <EditableCommitText
