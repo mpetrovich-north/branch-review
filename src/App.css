@@ -979,6 +979,7 @@ pre,
 .commit-edit-toolbar .draft-actions {
   margin-top: 0;
   width: 100%;
+  justify-content: flex-end;
 }
 
 .compose-panel {

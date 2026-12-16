@@ -128,32 +128,47 @@ function DraftActions({
   onCancel,
   onReset,
   onDelete,
+  endAligned = false,
 }: {
   busy?: boolean
   saveDisabled?: boolean
+  endAligned?: boolean
   onSave: () => void
   onCancel: () => void
   onReset?: () => void
   onDelete?: () => void
 }) {
+  const saveButton = (
+    <button type="button" className="btn" disabled={busy || saveDisabled} onClick={onSave}>
+      Save
+    </button>
+  )
+  const cancelButton = (
+    <button type="button" className="btn ghost" disabled={busy} onClick={onCancel}>
+      Cancel
+    </button>
+  )
+  const resetButton = onReset ? (
+    <button type="button" className="draft-reset" disabled={busy} onClick={onReset}>
+      Reset
+    </button>
+  ) : null
+
   return (
     <div className="draft-actions">
-      <button
-        type="button"
-        className="btn"
-        disabled={busy || saveDisabled}
-        onClick={onSave}
-      >
-        Save
-      </button>
-      <button type="button" className="btn ghost" disabled={busy} onClick={onCancel}>
-        Cancel
-      </button>
-      {onReset ? (
-        <button type="button" className="draft-reset" disabled={busy} onClick={onReset}>
-          Reset
-        </button>
-      ) : null}
+      {endAligned ? (
+        <>
+          {resetButton}
+          {cancelButton}
+          {saveButton}
+        </>
+      ) : (
+        <>
+          {saveButton}
+          {cancelButton}
+          {resetButton}
+        </>
+      )}
       {onDelete ? (
         <button
           type="button"
@@ -480,6 +495,7 @@ function EditableCommitText({
               <DraftActions
                 busy={busy}
                 saveDisabled={kind === 'subject' && !draft.trim()}
+                endAligned
                 onSave={() => void save()}
                 onCancel={cancel}
                 onReset={
