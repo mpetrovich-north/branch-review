@@ -1467,7 +1467,6 @@ pre,
   height: calc(100vh - var(--sticky-top) - var(--commit-header-sticky-height, 0px));
   box-sizing: border-box;
   background: var(--surface);
-  border-right: 1px solid var(--border);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1516,7 +1515,6 @@ pre,
   min-width: 0;
   min-height: 2.35rem;
   padding: 0.55rem 0.65rem 0.45rem 0;
-  border-bottom: 1px solid var(--border-subtle);
 }
 
 .file-list.is-collapsed {
@@ -2741,7 +2739,6 @@ pre,
     position: static;
     height: auto;
     max-height: 280px;
-    border-right: 0;
     border-bottom: 1px solid var(--border);
   }
 
