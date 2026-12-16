@@ -24,10 +24,7 @@ import {
   CheckIcon,
   InfoIcon,
   MergeIcon,
-  MoonIcon,
-  SunIcon,
 } from './icons'
-import { effectiveTheme, toggleStoredTheme, type ThemePreference } from './theme'
 import type {
   ApplyDriver,
   Comment,
@@ -215,7 +212,6 @@ export default function App() {
   const [applyDrivers, setApplyDrivers] = useState<DriversReport | null>(null)
   const [applyingReviewFixes, setApplyingReviewFixes] = useState(false)
   const [commitsCollapsed, setCommitsCollapsedState] = useState(readStoredCommitsCollapsed)
-  const [theme, setTheme] = useState<ThemePreference>(() => effectiveTheme())
   const [activeFilePath, setActiveFilePath] = useState<string | null>(
     () => parseViewUrl().filePath,
   )
@@ -459,13 +455,6 @@ export default function App() {
   useEffect(() => {
     setCommitsScrolled(false)
   }, [commits, repoPath, commitsCollapsed])
-
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const sync = () => setTheme(effectiveTheme())
-    mq.addEventListener('change', sync)
-    return () => mq.removeEventListener('change', sync)
-  }, [])
 
   useEffect(() => {
     const onPopState = () => {
@@ -1047,17 +1036,6 @@ export default function App() {
                     </svg>
                     <span className="visually-hidden">Project on GitHub</span>
                   </a>
-                  <button
-                    type="button"
-                    className="theme-toggle"
-                    title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                    aria-label={
-                      theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
-                    }
-                    onClick={() => setTheme(toggleStoredTheme())}
-                  >
-                    {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-                  </button>
                 </div>
                 <button
                   type="button"

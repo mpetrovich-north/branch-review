@@ -152,33 +152,6 @@ export function StatusIcon({
   }
 }
 
-export function SunIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <circle cx="8" cy="8" r="2.75" stroke="currentColor" strokeWidth="1.25" />
-      <path
-        d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.4 3.4l1.06 1.06M11.54 11.54l1.06 1.06M12.6 3.4l-1.06 1.06M4.46 11.54l-1.06 1.06"
-        stroke="currentColor"
-        strokeWidth="1.25"
-        strokeLinecap="round"
-      />
-    </Svg>
-  )
-}
-
-export function MoonIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path
-        d="M11.5 10.1A4.75 4.75 0 0 1 5.9 3.7 5.1 5.1 0 1 0 11.5 10.1Z"
-        stroke="currentColor"
-        strokeWidth="1.25"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  )
-}
-
 /** GitHub-style commit marker: a bead on a horizontal string. */
 export function CommitIcon(props: IconProps) {
   return (
