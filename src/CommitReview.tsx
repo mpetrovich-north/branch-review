@@ -70,8 +70,6 @@ import { useLayerConfig } from './useLayerConfig'
 import {
   AgentIcon,
   ClockIcon,
-  CaretLeftIcon,
-  CaretRightIcon,
   CheckIcon,
   CheckboxIcon,
   CollapseAllIcon,
@@ -1475,11 +1473,6 @@ function FileDiffSection({
   onChangeDiffStrategy,
   fileCommentIds,
   focusCommentId,
-  canPrevComment,
-  canNextComment,
-  onPrevComment,
-  onNextComment,
-  onFirstComment,
   dispatchingCommentIds,
   expanded,
   onExpandedChange,
@@ -1518,11 +1511,6 @@ function FileDiffSection({
   onChangeDiffStrategy: (strategy: DiffStrategy) => void
   fileCommentIds: string[]
   focusCommentId: string | null
-  canPrevComment: boolean
-  canNextComment: boolean
-  onPrevComment: () => void
-  onNextComment: () => void
-  onFirstComment: () => void
 }) {
   const [reveal, setReveal] = useState<GapReveal | null>(null)
   const gapExpansions = reveal?.file === file ? reveal.gaps : NO_GAP_EXPANSIONS
@@ -1784,50 +1772,6 @@ function FileDiffSection({
             <CommentBubbleIcon />
             Comment
           </button>
-          <div className="file-comment-nav">
-            <button
-              type="button"
-              className="file-comment-nav-caret"
-              title="Previous comment"
-              aria-label="Previous comment"
-              disabled={!canPrevComment}
-              onClick={onPrevComment}
-            >
-              <CaretLeftIcon />
-            </button>
-            <button
-              type="button"
-              className="file-comment-nav-count"
-              title={
-                fileCommentIds.length > 0
-                  ? `Go to first of ${fileCommentIds.length} comment${
-                      fileCommentIds.length === 1 ? '' : 's'
-                    }`
-                  : 'No comments in this file'
-              }
-              aria-label={
-                fileCommentIds.length > 0
-                  ? `Go to first of ${fileCommentIds.length} comment${
-                      fileCommentIds.length === 1 ? '' : 's'
-                    }`
-                  : 'No comments in this file'
-              }
-              onClick={onFirstComment}
-            >
-              <CommentBubbleIcon />
-              <span>{fileCommentIds.length}</span>
-            </button>
-            <button
-              type="button"
-              className="file-comment-nav-caret"
-              title="Next comment"
-              aria-label="Next comment"
-              disabled={!canNextComment}
-              onClick={onNextComment}
-            >
-              <CaretRightIcon />
-            </button>
-          </div>
           <DiffOptionsMenu
             diffStrategy={diffStrategy}
             diffStrategyLoading={diffStrategyLoading}
@@ -2550,49 +2494,6 @@ export function CommitReview({
     return () => io.disconnect()
   }, [commit.sha])
 
-  function focusComment(id: string) {
-    setActiveCommentId(id)
-  }
-
-  function commentNavState(filePath: string) {
-    const fileIds = commentsByFile.get(filePath) ?? []
-    const total = orderedReviewComments
-    const activeIndex = activeCommentId
-      ? total.findIndex((c) => c.id === activeCommentId)
-      : -1
-
-    // Prev/next walk every open comment in the commit, from any file header.
-    const canPrev = total.length > 0 && (activeIndex === -1 || activeIndex > 0)
-    const canNext =
-      total.length > 0 && (activeIndex === -1 || activeIndex < total.length - 1)
-
-    function goPrev() {
-      if (total.length === 0) return
-      if (activeIndex === -1) {
-        focusComment(total[total.length - 1]!.id)
-        return
-      }
-      if (activeIndex > 0) focusComment(total[activeIndex - 1]!.id)
-    }
-
-    function goNext() {
-      if (total.length === 0) return
-      if (activeIndex === -1) {
-        focusComment(total[0]!.id)
-        return
-      }
-      if (activeIndex < total.length - 1) {
-        focusComment(total[activeIndex + 1]!.id)
-      }
-    }
-
-    function goFirst() {
-      if (fileIds[0]) focusComment(fileIds[0])
-    }
-
-    return { canPrev, canNext, goPrev, goNext, goFirst }
-  }
-
   function clearDrafts() {
     setDraftLine(null)
     setDraftCommit(false)
@@ -3205,7 +3106,6 @@ export function CommitReview({
           ) : (
             viewFiles.map((file) => {
               const fileIds = commentsByFile.get(file.path) ?? []
-              const nav = commentNavState(file.path)
               return (
               <FileDiffSection
                 key={`${commit.sha}:${file.path}`}
@@ -3254,11 +3154,6 @@ export function CommitReview({
                 onChangeDiffStrategy={(strategy) => void changeDiffStrategy(file, strategy)}
                 fileCommentIds={fileIds}
                 focusCommentId={activeCommentId}
-                canPrevComment={nav.canPrev}
-                canNextComment={nav.canNext}
-                onPrevComment={nav.goPrev}
-                onNextComment={nav.goNext}
-                onFirstComment={nav.goFirst}
                 dispatchingCommentIds={dispatchingCommentIds}
               />
               )
