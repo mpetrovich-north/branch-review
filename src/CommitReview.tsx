@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -128,11 +129,9 @@ function DraftActions({
   onCancel,
   onReset,
   onDelete,
-  endAligned = false,
 }: {
   busy?: boolean
   saveDisabled?: boolean
-  endAligned?: boolean
   onSave: () => void
   onCancel: () => void
   onReset?: () => void
@@ -156,31 +155,41 @@ function DraftActions({
 
   return (
     <div className="draft-actions">
-      {endAligned ? (
-        <>
-          {resetButton}
-          {cancelButton}
-          {saveButton}
-        </>
-      ) : (
-        <>
-          {saveButton}
-          {cancelButton}
-          {resetButton}
-        </>
-      )}
       {onDelete ? (
         <button
           type="button"
-          className="comment-icon-btn comment-delete-btn"
+          className="btn ghost comment-delete-btn"
           title="Delete comment"
           aria-label="Delete comment"
           disabled={busy}
           onClick={onDelete}
         >
           <TrashIcon />
+          Delete
         </button>
       ) : null}
+      {resetButton}
+      {cancelButton}
+      {saveButton}
+    </div>
+  )
+}
+
+function ComposePanel({
+  label,
+  className = '',
+  children,
+}: {
+  label: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <div className={`compose-panel ${className}`.trim()}>
+      <div className="comment-header">
+        <span className="comment-header-label">{label}</span>
+      </div>
+      {children}
     </div>
   )
 }
@@ -519,7 +528,6 @@ function EditableCommitText({
               <DraftActions
                 busy={busy}
                 saveDisabled={kind === 'subject' && !draft.trim()}
-                endAligned
                 onSave={() => void save()}
                 onCancel={cancel}
                 onReset={
@@ -625,7 +633,7 @@ function rowKey(line: DiffFile['lines'][number], idx: number): string {
   return `${line.type}:${line.oldLine ?? ''}:${line.newLine ?? ''}`
 }
 
-function LineCode({
+const LineCode = memo(function LineCode({
   content,
   tokens,
   changes,
@@ -642,7 +650,7 @@ function LineCode({
     return <pre className="line-code">{' '}</pre>
   }
   return <pre className="line-code">{renderSegments(splitAtChanges(tokens, changes ?? []))}</pre>
-}
+})
 
 type CodeSegment = { content: string; htmlStyle?: ThemedToken['htmlStyle']; changed: boolean }
 
@@ -886,6 +894,15 @@ function EditableComment({
   const [editingReplyId, setEditingReplyId] = useState<string | null>(null)
   const [replyEditDraft, setReplyEditDraft] = useState('')
   const threadReplies = commentThreadReplies(comment)
+  const [, setApplyClock] = useState(0)
+
+  useEffect(() => {
+    if (applyState !== 'pending') return
+    const handle = window.setInterval(() => {
+      setApplyClock((tick) => tick + 1)
+    }, 500)
+    return () => window.clearInterval(handle)
+  }, [applyState])
 
   useEffect(() => {
     if (!editing) setDraft(comment.body)
@@ -950,6 +967,11 @@ function EditableComment({
     setExpanded(true)
   }
 
+  function cancelEdit() {
+    setEditing(false)
+    setDraft(comment.body)
+  }
+
   const threadClass = [
     'comment-thread',
     editing ? 'is-editing' : '',
@@ -971,113 +993,23 @@ function EditableComment({
       onMouseEnter={() => onHoverChange?.(comment.id)}
       onMouseLeave={() => onHoverChange?.(null)}
     >
-      <div className="comment-view" aria-hidden={editing || undefined}>
-        <div className="comment-header">
-          <div className="comment-header-start" onClick={toggleExpanded}>
+      <div className="comment-view">
+        <div className="comment-header" onClick={toggleExpanded}>
+          <div className="comment-header-start">
             <button
               type="button"
-              className="comment-icon-btn comment-expand-btn"
+              className="comment-icon-btn"
               title={expanded ? 'Collapse thread' : 'Expand thread'}
               aria-label={expanded ? 'Collapse thread' : 'Expand thread'}
               aria-expanded={expanded}
               disabled={busy || editing}
             >
-              <span
-                className={`comment-chevron-wrap${expanded ? ' is-open' : ''}`}
-                aria-hidden="true"
-              >
-                <span className="comment-chevron" />
-              </span>
+              {expanded ? <CollapseAllIcon /> : <ExpandAllIcon />}
             </button>
             {resolved ? (
-              <span className="comment-header-label comment-resolved-heading">Resolved</span>
+              <span className="comment-header-label">Resolved</span>
             ) : (
               <span className="comment-header-label">You</span>
-            )}
-          </div>
-          <div className="comment-view-actions">
-            {resolved ? null : (
-              <button
-                type="button"
-                className="comment-icon-btn comment-edit-btn"
-                title="Edit comment"
-                aria-label="Edit comment"
-                disabled={busy || editing}
-                onClick={beginEdit}
-              >
-                <EditIcon />
-              </button>
-            )}
-            {resolved ? null : applyingActive && applyingReplyId === null ? (
-              <span
-                className="comment-icon-btn comment-apply-spinner"
-                title="Agent is processing this message"
-                aria-label="Agent is processing this message"
-              >
-                <SpinnerIcon />
-              </span>
-            ) : applyingActive ? (
-              <span className="comment-icon-slot" aria-hidden="true" />
-            ) : applyState === 'pending' ? (
-              <button
-                type="button"
-                className="comment-icon-btn comment-apply-pending"
-                title={`Auto-apply in ${pendingSeconds}s. Click to pause.`}
-                aria-label={`Auto-apply in ${pendingSeconds} seconds. Click to pause.`}
-                disabled={busy || editing}
-                onClick={() => void onAutoApplyPause(comment.id, true)}
-              >
-                <ClockIcon className="comment-apply-clock" />
-                <PauseIcon className="comment-apply-pause-hover" />
-              </button>
-            ) : applyState === 'paused' ? (
-              <button
-                type="button"
-                className="comment-icon-btn comment-apply-paused"
-                title="Paused. Click to resume countdown."
-                aria-label="Paused. Click to resume countdown."
-                disabled={busy || editing}
-                onClick={() => void onAutoApplyPause(comment.id, false)}
-              >
-                <PauseIcon />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={`comment-icon-btn comment-dispatch-btn${dispatched ? ' is-dispatched' : ''}${showDispatchSpinner ? ' is-waiting' : ''}`}
-                title={dispatched ? 'Waiting for the agent. Click to take it back.' : 'Send to agent'}
-                aria-label={dispatched ? 'Take back from agent' : 'Send to agent'}
-                aria-pressed={dispatched}
-                disabled={busy || editing}
-                onClick={() => void onDispatch(comment.id, !dispatched)}
-              >
-                {showDispatchSpinner ? <SpinnerIcon /> : <AgentIcon />}
-              </button>
-            )}
-            <button
-              type="button"
-              className={`comment-icon-btn comment-resolve-btn${resolved ? ' is-resolved' : ''}`}
-              title={resolved ? 'Reopen comment' : 'Resolve comment'}
-              aria-label={resolved ? 'Reopen comment' : 'Resolve comment'}
-              disabled={busy || editing}
-              onClick={() => void onResolve(comment.id, !resolved)}
-            >
-              {resolved ? <UndoIcon /> : <CheckIcon />}
-            </button>
-            {resolved ? null : (
-              <button
-                type="button"
-                className="comment-icon-btn comment-delete-btn"
-                title="Delete comment"
-                aria-label="Delete comment"
-                disabled={busy || editing}
-                onClick={() => {
-                  if (!window.confirm('Delete this comment?')) return
-                  void onDelete(comment.id)
-                }}
-              >
-                <TrashIcon />
-              </button>
             )}
           </div>
         </div>
@@ -1090,15 +1022,41 @@ function EditableComment({
           >
             <span className="comment-resolved-preview">{commentPreview(comment.body)}</span>
           </button>
+        ) : editing ? (
+          <div className="comment-body-hit">
+            <textarea
+              className="comment-body-edit"
+              aria-label="Edit comment"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              rows={1}
+              autoFocus
+              disabled={busy}
+              onKeyDown={(e) => {
+                if (!isSaveShortcut(e)) return
+                e.preventDefault()
+                if (!busy) void save()
+              }}
+            />
+          </div>
         ) : (
-          <button
-            type="button"
-            className="comment-body-hit"
-            disabled={busy || editing || resolved}
-            onClick={resolved ? undefined : beginEdit}
-          >
-            {comment.body}
-          </button>
+          <div className="comment-body-hit">
+            <span className="comment-body-text" onClick={resolved || busy ? undefined : beginEdit}>
+              {comment.body}
+            </span>
+            {resolved ? null : (
+              <button
+                type="button"
+                className="comment-edit-btn"
+                title="Edit comment"
+                aria-label="Edit comment"
+                disabled={busy}
+                onClick={beginEdit}
+              >
+                <EditIcon />
+              </button>
+            )}
+          </div>
         )}
         {expanded ? (
           <>
@@ -1136,7 +1094,7 @@ function EditableComment({
                             className="comment-icon-btn comment-edit-btn comment-reply-edit"
                             title="Edit reply"
                             aria-label="Edit reply"
-                            disabled={busy || editingReplyId === reply.id}
+                            disabled={busy || editing || editingReplyId === reply.id}
                             onClick={() => beginReplyEdit(reply.id, reply.body)}
                           >
                             <EditIcon />
@@ -1148,11 +1106,8 @@ function EditableComment({
                             className="comment-icon-btn comment-delete-btn comment-reply-delete"
                             title="Delete reply"
                             aria-label="Delete reply"
-                            disabled={busy || editingReplyId === reply.id}
-                            onClick={() => {
-                              if (!window.confirm('Delete this reply?')) return
-                              void onDeleteReply(comment.id, reply.id)
-                            }}
+                            disabled={busy || editing || editingReplyId === reply.id}
+                            onClick={() => void onDeleteReply(comment.id, reply.id)}
                           >
                             <TrashIcon />
                           </button>
@@ -1202,62 +1157,127 @@ function EditableComment({
                 ))}
               </ul>
             ) : null}
-            {!editing ? (
-              <div className="comment-reply-compose">
-                <textarea
-                  value={replyDraft}
-                  onChange={(e) => setReplyDraft(e.target.value)}
-                  placeholder="Reply…"
-                  rows={2}
-                  disabled={busy}
-                  onKeyDown={(e) => {
-                    if (!isSaveShortcut(e)) return
-                    e.preventDefault()
-                    if (!busy && replyDraft.trim()) void submitReply()
-                  }}
-                />
-                <div className="draft-actions">
+            <div className="comment-reply-compose">
+              <textarea
+                value={replyDraft}
+                onChange={(e) => setReplyDraft(e.target.value)}
+                placeholder="Reply…"
+                rows={2}
+                disabled={busy || editing}
+                onKeyDown={(e) => {
+                  if (!isSaveShortcut(e)) return
+                  e.preventDefault()
+                  if (!busy && replyDraft.trim()) void submitReply()
+                }}
+              />
+              <div className="comment-footer">
+                {resolved ? null : (
                   <button
                     type="button"
-                    className="primary"
-                    disabled={busy || !replyDraft.trim()}
-                    onClick={() => void submitReply()}
+                    className="btn ghost comment-delete-btn"
+                    title="Delete comment"
+                    aria-label="Delete comment"
+                    disabled={busy}
+                    onClick={() => void onDelete(comment.id)}
                   >
-                    Reply
+                    <TrashIcon />
+                    Delete
                   </button>
-                </div>
+                )}
+                {editing ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      disabled={busy}
+                      onClick={cancelEdit}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn comment-reply-btn"
+                      disabled={busy || !draft.trim()}
+                      onClick={() => void save()}
+                    >
+                      Save
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      title={resolved ? 'Reopen comment' : 'Resolve comment'}
+                      aria-label={resolved ? 'Reopen comment' : 'Resolve comment'}
+                      disabled={busy || editing}
+                      onClick={() => void onResolve(comment.id, !resolved)}
+                    >
+                      {resolved ? <UndoIcon /> : <CheckIcon />}
+                      {resolved ? 'Reopen' : 'Resolve'}
+                    </button>
+                    {resolved ? null : applyingActive && applyingReplyId === null ? (
+                      <span
+                        className="comment-icon-btn comment-apply-spinner"
+                        title="Agent is processing this message"
+                        aria-label="Agent is processing this message"
+                      >
+                        <SpinnerIcon />
+                      </span>
+                    ) : applyingActive ? (
+                      <span className="comment-icon-slot" aria-hidden="true" />
+                    ) : applyState === 'pending' ? (
+                      <button
+                        type="button"
+                        className="comment-icon-btn comment-apply-pending"
+                        title={`Auto-apply in ${pendingSeconds}s. Click to pause.`}
+                        aria-label={`Auto-apply in ${pendingSeconds} seconds. Click to pause.`}
+                        disabled={busy || editing}
+                        onClick={() => void onAutoApplyPause(comment.id, true)}
+                      >
+                        <ClockIcon className="comment-apply-clock" />
+                        <PauseIcon className="comment-apply-pause-hover" />
+                      </button>
+                    ) : applyState === 'paused' ? (
+                      <button
+                        type="button"
+                        className="comment-icon-btn comment-apply-paused"
+                        title="Paused. Click to resume countdown."
+                        aria-label="Paused. Click to resume countdown."
+                        disabled={busy || editing}
+                        onClick={() => void onAutoApplyPause(comment.id, false)}
+                      >
+                        <PauseIcon />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`btn ghost comment-dispatch-btn${dispatched ? ' is-dispatched' : ''}${showDispatchSpinner ? ' is-waiting' : ''}`}
+                        title={dispatched ? 'Waiting for the agent. Click to take it back.' : 'Send to agent'}
+                        aria-label={dispatched ? 'Take back from agent' : 'Send to agent'}
+                        aria-pressed={dispatched}
+                        disabled={busy || editing}
+                        onClick={() => void onDispatch(comment.id, !dispatched)}
+                      >
+                        {showDispatchSpinner ? <SpinnerIcon /> : <AgentIcon />}
+                        Apply
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn comment-reply-btn"
+                      disabled={busy || !replyDraft.trim()}
+                      onClick={() => void submitReply()}
+                    >
+                      Reply
+                    </button>
+                  </>
+                )}
               </div>
-            ) : null}
+            </div>
           </>
         ) : null}
       </div>
-      {editing ? (
-        <div className="compose-panel comment-edit-overlay">
-          <textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            rows={3}
-            autoFocus
-            onKeyDown={(e) => {
-              if (!isSaveShortcut(e)) return
-              e.preventDefault()
-              if (!busy) void save()
-            }}
-          />
-          <DraftActions
-            busy={busy}
-            onSave={() => void save()}
-            onCancel={() => {
-              setEditing(false)
-              setDraft(comment.body)
-            }}
-            onDelete={() => {
-              if (!window.confirm('Delete this comment?')) return
-              void onDelete(comment.id)
-            }}
-          />
-        </div>
-      ) : null}
     </div>
   )
 }
@@ -1515,16 +1535,14 @@ function FileListViewSwitcher({
   )
 }
 
-function FileDiffSection({
+const FileDiffSection = memo(function FileDiffSection({
   file,
   commitSha,
   lineComments,
   fileComments,
   draftLine,
   draftFilePath,
-  body,
   busy,
-  setBody,
   onStartLineComment,
   onStartFileComment,
   onSubmitLine,
@@ -1555,20 +1573,18 @@ function FileDiffSection({
   /** Commit the diff belongs to; used to load whole files for highlighting. */
   commitSha: string
   expanded: boolean
-  onExpandedChange: (expanded: boolean) => void
+  onExpandedChange: (path: string, expanded: boolean) => void
   autoApplyEnabled: boolean
   dispatchingCommentIds: ReadonlySet<string>
   lineComments: LineComment[]
   fileComments: FileComment[]
   draftLine: DraftLine | null
   draftFilePath: string | null
-  body: string
   busy: boolean
-  setBody: (value: string) => void
   onStartLineComment: (args: DraftLine) => void
   onStartFileComment: (path: string) => void
-  onSubmitLine: () => void
-  onSubmitFile: () => void
+  onSubmitLine: (text: string) => void
+  onSubmitFile: (text: string) => void
   onClearDrafts: () => void
   onEdit: (id: string, body: string) => Promise<void>
   onReply: (id: string, body: string) => Promise<void>
@@ -1582,7 +1598,7 @@ function FileDiffSection({
   onToggleShowWhitespace: () => void
   diffStrategy: DiffStrategy
   diffStrategyLoading: boolean
-  onChangeDiffStrategy: (strategy: DiffStrategy) => void
+  onChangeDiffStrategy: (file: DiffFile, strategy: DiffStrategy) => void
   fileCommentIds: string[]
   focusCommentId: string | null
   /** Changes on each focus request so focusing the same comment again scrolls again. */
@@ -1614,6 +1630,16 @@ function FileDiffSection({
   }
   const highlighted: LineTokens[] | null = useHighlightedDiff(displayFile, commitSha)
   const intraLineChanges = useMemo(() => findIntraLineChanges(displayFile.lines), [displayFile])
+  const commentsByAnchorIdx = useMemo(() => {
+    const byIdx = new Map<number, LineComment[]>()
+    if (lineComments.length === 0) return byIdx
+    const lines = displayFile.lines
+    for (let idx = 0; idx < lines.length; idx++) {
+      const anchored = lineComments.filter((c) => isCommentAnchorRow(c, file.path, lines, idx))
+      if (anchored.length > 0) byIdx.set(idx, anchored)
+    }
+    return byIdx
+  }, [lineComments, displayFile, file.path])
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null)
   const fileSectionRef = useRef<HTMLElement | null>(null)
   const pinScrollOnCollapseRef = useRef(false)
@@ -1637,9 +1663,9 @@ function FileDiffSection({
     )
     handledFocusRequestRef.current = focusCommentRequest
     if (!shouldFocus || !focusId) return
-    onExpandedChangeRef.current(true)
+    onExpandedChangeRef.current(file.path, true)
     scrollToCommentElement(focusId)
-  }, [focusCommentRequest])
+  }, [focusCommentRequest, file.path])
 
   // Sticky file headers leave scroll mid-page after collapse (section top is
   // above the viewport). Pin back to this file's header before paint.
@@ -1651,7 +1677,7 @@ function FileDiffSection({
 
   function toggleFileExpanded() {
     if (expanded) pinScrollOnCollapseRef.current = true
-    onExpandedChange(!expanded)
+    onExpandedChange(file.path, !expanded)
   }
 
   const [lineSelect, setLineSelect] = useState<{
@@ -1852,7 +1878,7 @@ function FileDiffSection({
           <DiffOptionsMenu
             diffStrategy={diffStrategy}
             diffStrategyLoading={diffStrategyLoading}
-            onChangeDiffStrategy={onChangeDiffStrategy}
+            onChangeDiffStrategy={(strategy) => onChangeDiffStrategy(file, strategy)}
             showWhitespace={showWhitespace}
             onToggleShowWhitespace={onToggleShowWhitespace}
           />
@@ -1880,26 +1906,14 @@ function FileDiffSection({
           ))}
           {draftFilePath === file.path ? (
             <div className="comment-compose file-level">
-              <div className="compose-panel">
-                <textarea
-                  value={body}
-                  onChange={(e) => setBody(e.target.value)}
+              <ComposePanel label="Comment on this file">
+                <ComposeDraft
                   placeholder="Comment on this file"
-                  rows={3}
-                  autoFocus
-                  onKeyDown={(e) => {
-                    if (!isSaveShortcut(e)) return
-                    e.preventDefault()
-                    if (!busy) onSubmitFile()
-                  }}
-                />
-                <DraftActions
                   busy={busy}
-                  saveDisabled={!body.trim()}
-                  onSave={onSubmitFile}
+                  onSubmit={onSubmitFile}
                   onCancel={onClearDrafts}
                 />
-              </div>
+              </ComposePanel>
             </div>
           ) : null}
           <div className={`unified-diff${lineSelect ? ' is-selecting-lines' : ''}`}>
@@ -1961,9 +1975,7 @@ function FileDiffSection({
                 }
 
                 const lineNo = lineNumberFor(line)
-                const related = lineComments.filter((c) =>
-                  isCommentAnchorRow(c, file.path, displayFile.lines, idx),
-                )
+                const related = commentsByAnchorIdx.get(idx) ?? NO_LINE_COMMENTS
                 const canComment = lineNo !== null && isCommentableLine(line)
                 const inDragSelect =
                   selectLo !== null && selectHi !== null && idx >= selectLo && idx <= selectHi
@@ -2064,26 +2076,14 @@ function FileDiffSection({
                     ))}
                     {showDraftCompose ? (
                       <div className="comment-compose inline">
-                        <div className="compose-panel">
-                          <textarea
-                            value={body}
-                            onChange={(e) => setBody(e.target.value)}
+                        <ComposePanel label={formatDraftRangeLabel(draftLine)}>
+                          <ComposeDraft
                             placeholder={formatDraftRangeLabel(draftLine)}
-                            rows={3}
-                            autoFocus
-                            onKeyDown={(e) => {
-                              if (!isSaveShortcut(e)) return
-                              e.preventDefault()
-                              if (!busy) onSubmitLine()
-                            }}
-                          />
-                          <DraftActions
                             busy={busy}
-                            saveDisabled={!body.trim()}
-                            onSave={onSubmitLine}
+                            onSubmit={onSubmitLine}
                             onCancel={onClearDrafts}
                           />
-                        </div>
+                        </ComposePanel>
                       </div>
                     ) : null}
                   </div>
@@ -2095,7 +2095,7 @@ function FileDiffSection({
       ) : null}
     </section>
   )
-}
+})
 
 const SCROLL_SPY_SLOP = 2
 const FILE_LIST_COLLAPSED_KEY = 'branch-review.fileListCollapsed'
@@ -2106,6 +2106,9 @@ const FILE_LIST_WIDTH_MIN = 180
 const FILE_LIST_WIDTH_MAX = 480
 const FILE_LIST_RESIZE_STEP = 16
 const NO_COLLAPSED_PATHS: ReadonlySet<string> = new Set()
+const NO_LINE_COMMENTS: LineComment[] = []
+const NO_FILE_COMMENTS: FileComment[] = []
+const NO_COMMENT_IDS: string[] = []
 
 type CollapsedFiles = { sha: string; paths: ReadonlySet<string> }
 
@@ -2204,7 +2207,6 @@ export function CommitReview({
   const [draftCommit, setDraftCommit] = useState(false)
   const [editingCommitText, setEditingCommitText] = useState<CommitTextKind | null>(null)
   const [draftFilePath, setDraftFilePath] = useState<string | null>(null)
-  const [body, setBody] = useState('')
   const [busy, setBusy] = useState(false)
   const [dispatchingCommentIds, setDispatchingCommentIds] = useState<Set<string>>(() => new Set())
   const [error, setError] = useState<string | null>(null)
@@ -2220,17 +2222,6 @@ export function CommitReview({
   const resizeCleanupRef = useRef<(() => void) | null>(null)
   const [fileListCollapsed, setFileListCollapsedState] = useState(readStoredFileListCollapsed)
   const [showWhitespace, setShowWhitespace] = useState(readStoredShowWhitespace)
-  const [, setApplyClock] = useState(0)
-
-  useEffect(() => {
-    if (!autoApplyEnabled) {
-      return
-    }
-    const handle = window.setInterval(() => {
-      setApplyClock((tick) => tick + 1)
-    }, 500)
-    return () => window.clearInterval(handle)
-  }, [autoApplyEnabled])
 
   // Per-file diff strategy. Keys are `${sha}\0${path}` so a commit change needs no reset.
   const [diffStrategies, setDiffStrategies] = useState<Record<string, DiffStrategy>>({})
@@ -2554,7 +2545,6 @@ export function CommitReview({
     setDraftLine(null)
     setDraftCommit(false)
     setDraftFilePath(null)
-    setBody('')
   }
 
   function selectFile(path: string) {
@@ -2680,11 +2670,54 @@ export function CommitReview({
   const commitComments = comments.filter(
     (c) => c.kind === 'commit' && c.commitSha === commit.sha,
   )
-  const lineComments = comments.filter(
-    (c): c is LineComment => c.kind === 'line' && c.commitSha === commit.sha,
-  )
+  const fileCommentsByPath = useMemo(() => {
+    const byPath = new Map<string, { lineComments: LineComment[]; fileComments: FileComment[] }>()
+    for (const c of comments) {
+      if (c.commitSha !== commit.sha) continue
+      if (c.kind !== 'line' && c.kind !== 'file') continue
+      let entry = byPath.get(c.path)
+      if (!entry) {
+        entry = { lineComments: [], fileComments: [] }
+        byPath.set(c.path, entry)
+      }
+      if (c.kind === 'line') entry.lineComments.push(c)
+      else entry.fileComments.push(c)
+    }
+    return byPath
+  }, [comments, commit.sha])
 
-  async function submitLine() {
+  const fileHandlers = useStableHandlers({
+    onExpandedChange: setFileExpanded,
+    onStartLineComment: startLineComment,
+    onStartFileComment: startFileComment,
+    onSubmitLine: submitLine,
+    onSubmitFile: submitFile,
+    onClearDrafts: clearDrafts,
+    onEdit,
+    onReply,
+    onEditReply,
+    onDeleteReply,
+    onResolve,
+    onDispatch,
+    onAutoApplyPause,
+    onDelete,
+    onToggleShowWhitespace: toggleShowWhitespace,
+    onChangeDiffStrategy: changeDiffStrategy,
+  })
+
+  function startLineComment(args: DraftLine) {
+    setDraftCommit(false)
+    setDraftFilePath(null)
+    setDraftLine(args)
+  }
+
+  function startFileComment(path: string) {
+    setDraftFilePath(path)
+    setDraftCommit(false)
+    setDraftLine(null)
+  }
+
+  async function submitLine(body: string) {
     if (!draftLine || !body.trim()) return
     setBusy(true)
     setError(null)
@@ -2721,7 +2754,7 @@ export function CommitReview({
     }
   }
 
-  async function submitCommit() {
+  async function submitCommit(body: string) {
     if (!body.trim()) return
     setBusy(true)
     setError(null)
@@ -2740,7 +2773,7 @@ export function CommitReview({
     }
   }
 
-  async function submitFile() {
+  async function submitFile(body: string) {
     if (!draftFilePath || !body.trim()) return
     setBusy(true)
     setError(null)
@@ -2947,7 +2980,6 @@ export function CommitReview({
                   setDraftCommit(true)
                   setDraftLine(null)
                   setDraftFilePath(null)
-                  setBody('')
                 }}
               >
                 <CommentBubbleIcon />
@@ -3028,26 +3060,14 @@ export function CommitReview({
               ))}
               {draftCommit ? (
                 <div className="comment-compose commit-level">
-                  <div className="compose-panel">
-                    <textarea
-                      value={body}
-                      onChange={(e) => setBody(e.target.value)}
+                  <ComposePanel label="Comment on this commit">
+                    <ComposeDraft
                       placeholder="Comment on this commit"
-                      rows={3}
-                      autoFocus
-                      onKeyDown={(e) => {
-                        if (!isSaveShortcut(e)) return
-                        e.preventDefault()
-                        if (!busy) void submitCommit()
-                      }}
-                    />
-                    <DraftActions
                       busy={busy}
-                      saveDisabled={!body.trim()}
-                      onSave={() => void submitCommit()}
+                      onSubmit={submitCommit}
                       onCancel={clearDrafts}
                     />
-                  </div>
+                  </ComposePanel>
                 </div>
               ) : null}
             </div>
@@ -3162,53 +3182,25 @@ export function CommitReview({
             <p className="empty">No files in this commit.</p>
           ) : (
             viewFiles.map((file) => {
-              const fileIds = commentsByFile.get(file.path) ?? []
+              const orderedIds = commentsByFile.get(file.path)
+              const fileIds = orderedIds?.length ? orderedIds : NO_COMMENT_IDS
+              const fileCommentGroup = fileCommentsByPath.get(file.path)
               return (
               <FileDiffSection
                 key={`${commit.sha}:${file.path}`}
                 file={file}
                 commitSha={commit.sha}
                 expanded={!collapsedPaths.has(file.path)}
-                onExpandedChange={(expanded) => setFileExpanded(file.path, expanded)}
-                lineComments={lineComments.filter((c) => c.path === file.path)}
-                fileComments={comments.filter(
-                  (c): c is FileComment =>
-                    c.kind === 'file' && c.commitSha === commit.sha && c.path === file.path,
-                )}
-                draftLine={draftLine}
-                draftFilePath={draftFilePath}
-                body={body}
+                lineComments={fileCommentGroup?.lineComments ?? NO_LINE_COMMENTS}
+                fileComments={fileCommentGroup?.fileComments ?? NO_FILE_COMMENTS}
+                draftLine={draftLine?.path === file.path ? draftLine : null}
+                draftFilePath={draftFilePath === file.path ? draftFilePath : null}
                 busy={busy}
-                setBody={setBody}
-                onStartLineComment={(args) => {
-                  setDraftCommit(false)
-                  setDraftFilePath(null)
-                  setDraftLine(args)
-                  setBody('')
-                }}
-                onStartFileComment={(path) => {
-                  setDraftFilePath(path)
-                  setDraftCommit(false)
-                  setDraftLine(null)
-                  setBody('')
-                }}
-                onSubmitLine={() => void submitLine()}
-                onSubmitFile={() => void submitFile()}
-                onClearDrafts={clearDrafts}
-                onEdit={onEdit}
-                onReply={onReply}
-                onEditReply={onEditReply}
-                onDeleteReply={onDeleteReply}
-                onResolve={onResolve}
-                onDispatch={onDispatch}
-                onAutoApplyPause={onAutoApplyPause}
-                onDelete={onDelete}
+                {...fileHandlers}
                 autoApplyEnabled={autoApplyEnabled}
                 showWhitespace={showWhitespace}
-                onToggleShowWhitespace={toggleShowWhitespace}
                 diffStrategy={diffStrategies[diffStrategyKey(file.path)] ?? DEFAULT_DIFF_STRATEGY}
                 diffStrategyLoading={strategyLoadingKeys.has(diffStrategyKey(file.path))}
-                onChangeDiffStrategy={(strategy) => void changeDiffStrategy(file, strategy)}
                 fileCommentIds={fileIds}
                 focusCommentId={activeCommentId}
                 focusCommentRequest={focusCommentRequest}
@@ -3256,4 +3248,57 @@ export function CommitReview({
       {error ? <p className="error">{error}</p> : null}
     </div>
   )
+}
+
+function ComposeDraft({
+  placeholder,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  placeholder: string
+  busy: boolean
+  onSubmit: (text: string) => void
+  onCancel: () => void
+}) {
+  const [text, setText] = useState('')
+
+  return (
+    <>
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={placeholder}
+        rows={3}
+        autoFocus
+        onKeyDown={(e) => {
+          if (!isSaveShortcut(e)) return
+          e.preventDefault()
+          if (!busy) onSubmit(text)
+        }}
+      />
+      <DraftActions
+        busy={busy}
+        saveDisabled={!text.trim()}
+        onSave={() => onSubmit(text)}
+        onCancel={onCancel}
+      />
+    </>
+  )
+}
+
+/** Returns callbacks with fixed identities that always call the latest handlers, so memoized children are not re-rendered. */
+function useStableHandlers<T extends Record<string, (...args: never[]) => unknown>>(handlers: T): T {
+  const latest = useRef(handlers)
+  useLayoutEffect(() => {
+    latest.current = handlers
+  })
+  const [stable] = useState(() => {
+    const entries = Object.keys(handlers).map((key) => [
+      key,
+      (...args: unknown[]) => (latest.current[key] as (...args: unknown[]) => unknown)(...args),
+    ])
+    return Object.fromEntries(entries) as T
+  })
+  return stable
 }
