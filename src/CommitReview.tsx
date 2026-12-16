@@ -2071,7 +2071,7 @@ function FileDiffSection({
   )
 }
 
-const SCROLL_SPY_OFFSET = 96
+const SCROLL_SPY_SLOP = 2
 const FILE_LIST_COLLAPSED_KEY = 'branch-review.fileListCollapsed'
 const FILE_LIST_WIDTH_KEY = 'branch-review.fileListWidth'
 const FILE_LIST_WIDTH_DEFAULT = 260
@@ -2548,11 +2548,13 @@ export function CommitReview({
 
     const updateActiveFromScroll = () => {
       if (scrollingToRef.current) return
+      const stickyBottom =
+        commitPanelRef.current?.getBoundingClientRect().bottom ?? 0
       let current = files[0]!.path
       for (const file of files) {
         const el = document.getElementById(fileAnchorId(file.path))
         if (!el) continue
-        if (el.getBoundingClientRect().top <= SCROLL_SPY_OFFSET) {
+        if (el.getBoundingClientRect().top <= stickyBottom + SCROLL_SPY_SLOP) {
           current = file.path
         }
       }

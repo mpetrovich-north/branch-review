@@ -1355,11 +1355,7 @@ pre,
 }
 
 .diff-layout {
-  /* Sticky file header height: equal vertical pad + control row + border. */
   --diff-file-header-pad-y: 0.55rem;
-  --diff-file-header-clearance: calc(
-    (var(--diff-file-header-pad-y) * 2) + 1.6rem + 2px
-  );
   display: grid;
   grid-template-columns: var(--file-list-width, 260px) minmax(0, 1fr);
   gap: 0;
@@ -1391,8 +1387,7 @@ pre,
   overflow: visible;
   min-width: 0;
   scroll-margin-top: calc(
-    var(--commit-header-sticky-height, 0px) + var(--diff-file-header-clearance) +
-      12px
+    var(--sticky-top) + var(--commit-header-sticky-height, 0px)
   );
 }
 
