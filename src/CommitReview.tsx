@@ -511,7 +511,7 @@ function EditableCommitText({
               disabled={busy}
               onClick={beginEdit}
             >
-              <EditIcon />
+              <EditIcon filled={isEdited} />
             </button>
           )}
           {editing ? (
