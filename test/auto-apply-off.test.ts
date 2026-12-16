@@ -6,6 +6,7 @@ import { firstReadyComment, tickRepo } from '../server/apply/orchestrator.js'
 import {
   addComment,
   addCommentReply,
+  mutateComments,
   readComments,
   updateComment,
   updateCommentReply,
@@ -102,6 +103,80 @@ describe('comments with auto apply off', () => {
       await fixture.cleanup()
     }
   })
+
+  test('when auto apply is switched off after the countdown sent the comment but before the agent started then the agent never runs', async () => {
+    const fixture = await createFixtureRepo()
+    const bin = await createFakeBin({ 'cursor-agent': 'touch "$MARKER"\necho answer' })
+    const marker = path.join(bin.dir, 'agent-ran')
+    const previous = { PATH: process.env.PATH, MARKER: process.env.MARKER }
+    try {
+      const id = await seedComment(fixture, { autoApply: true, autoApplyDelaySeconds: 0 })
+      const queued = await readOne(fixture, id)
+      assert.equal(queued.dispatched, true)
+
+      await writeConfig(fixture.repoPath, {
+        baseBranch: 'main',
+        reviewBranch: 'feat/sum',
+        autoApply: false,
+        autoApplyDriver: 'cursor',
+      })
+      process.env.PATH = `${bin.dir}:${previous.PATH}`
+      process.env.MARKER = marker
+      await tickRepo(fixture.repoPath)
+
+      const comment = await readOne(fixture, id)
+      assert.equal(comment.dispatched, undefined)
+      assert.equal(comment.dispatchedAt, undefined)
+      assert.equal(await fileExists(marker), false)
+    } finally {
+      restoreEnv(previous)
+      await bin.cleanup()
+      await fixture.cleanup()
+    }
+  })
+
+  test('when auto apply is switched off while the agent already works on a comment then that run is left alone', async () => {
+    const fixture = await createFixtureRepo()
+    try {
+      const id = await seedComment(fixture, { autoApply: true, autoApplyDelaySeconds: 0 })
+      await markApplying(fixture, id)
+
+      await writeConfig(fixture.repoPath, {
+        baseBranch: 'main',
+        reviewBranch: 'feat/sum',
+        autoApply: false,
+      })
+
+      const comment = await readOne(fixture, id)
+      assert.equal(comment.dispatched, true)
+      assert.ok(comment.applyingAt)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  test('when auto apply is switched off during a countdown then the comment is not sent later', async () => {
+    const fixture = await createFixtureRepo()
+    try {
+      const id = await seedComment(fixture, { autoApply: true, autoApplyDelaySeconds: 60 })
+      const counting = await readOne(fixture, id)
+      assert.ok(counting.autoApplyDueAt)
+
+      await writeConfig(fixture.repoPath, {
+        baseBranch: 'main',
+        reviewBranch: 'feat/sum',
+        autoApply: false,
+        autoApplyDelaySeconds: 60,
+      })
+
+      const comment = await readOne(fixture, id)
+      assert.equal(comment.autoApplyDueAt, undefined)
+      assert.equal(comment.autoApplyPaused, undefined)
+      assert.equal(comment.dispatched, undefined)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
 })
 
 describe('comments with auto apply on', () => {
@@ -166,6 +241,14 @@ async function readOne(fixture: Fixture, id: string): Promise<Comment> {
   const comment = file.comments.find((entry) => entry.id === id)
   assert.ok(comment)
   return comment
+}
+
+async function markApplying(fixture: Fixture, id: string): Promise<void> {
+  await mutateComments(fixture.repoPath, 'feat/sum', 'main', (file) => {
+    const comment = file.comments.find((entry) => entry.id === id)
+    assert.ok(comment)
+    comment.applyingAt = new Date().toISOString()
+  })
 }
 
 async function fileExists(file: string): Promise<boolean> {

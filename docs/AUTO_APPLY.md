@@ -77,7 +77,7 @@ Apply comments needs Cursor Agent or Claude Code. With Claude Code, the server a
 
 The checkbox does not turn the feature on. Any comment you send with the sparkle is applied. The checkbox controls one thing only: whether a comment is sent **by itself** a few seconds after you write it.
 
-When the checkbox is off, nothing is sent by itself. A new comment, a reply, an edited reply, or a reopened comment waits until you click the sparkle or **Apply comments**.
+When the checkbox is off, nothing is sent by itself. A new comment, a reply, an edited reply, or a reopened comment waits until you click the sparkle or **Apply comments**. Turning the checkbox off also cancels every countdown and takes back every comment that waits for the agent. A run that already started is not stopped.
 
 When the checkbox is on, a new comment shows a countdown. You can pause it, send it now, or take it back. The delay is `autoApplyDelaySeconds` (0 to 300) in `config.json`.
 

@@ -184,10 +184,11 @@ async function runOneApply(
     if (index === -1) {
       return
     }
-    comment = file.comments[index]
-    if (!comment || comment.resolved === true) {
+    const found = file.comments[index]
+    if (!found || found.resolved === true || found.dispatched !== true) {
       return
     }
+    comment = found
     comment.applyingAt = new Date().toISOString()
   })
 

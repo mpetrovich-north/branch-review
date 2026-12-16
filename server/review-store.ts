@@ -156,13 +156,17 @@ async function sanitizeConfig(
     /* leave the prior tip */
   }
 
+  // The git calls above take time. Take the apply settings from disk now, so a
+  // toggle saved meanwhile is not written back with its old value.
+  const settings = changed ? await readCurrentApplySettings(repoPath, config) : config
+
   const next: StoredConfig = {
     baseBranch,
     ...(reviewBranch ? { reviewBranch } : {}),
-    ...(config.autoApply !== undefined ? { autoApply: config.autoApply } : {}),
-    ...(config.autoApplyDriver ? { autoApplyDriver: config.autoApplyDriver } : {}),
-    ...(config.autoApplyDelaySeconds !== undefined
-      ? { autoApplyDelaySeconds: config.autoApplyDelaySeconds }
+    ...(settings.autoApply !== undefined ? { autoApply: settings.autoApply } : {}),
+    ...(settings.autoApplyDriver ? { autoApplyDriver: settings.autoApplyDriver } : {}),
+    ...(settings.autoApplyDelaySeconds !== undefined
+      ? { autoApplyDelaySeconds: settings.autoApplyDelaySeconds }
       : {}),
     ...(reviewTipSha ? { reviewTipSha } : {}),
     ...(baseTipSha ? { baseTipSha } : {}),
@@ -173,6 +177,19 @@ async function sanitizeConfig(
     await writeJsonAtomic(configPath(repoPath), next)
   }
   return next
+}
+
+async function readCurrentApplySettings(
+  repoPath: string,
+  fallback: StoredConfig,
+): Promise<StoredConfig> {
+  try {
+    const raw = await readFile(configPath(repoPath), 'utf8')
+    const current = storedConfigSchema.parse(JSON.parse(raw))
+    return current
+  } catch {
+    return fallback
+  }
 }
 
 export async function readConfig(repoPath: string): Promise<StoredConfig | null> {
@@ -230,7 +247,47 @@ export async function writeConfig(repoPath: string, config: ReviewConfig): Promi
     ...(baseTipSha ? { baseTipSha } : {}),
   }
   await writeJsonAtomic(configPath(repoPath), stored)
+  if (parsed.autoApply !== true) {
+    await cancelQueuedAutoApply(repoPath, parsed.reviewBranch, parsed.baseBranch)
+  }
   return parsed
+}
+
+/**
+ * Stops every countdown and takes back every comment that waits for the agent
+ * but has not started, so nothing sends itself after auto-apply is off.
+ * A run that already started is left alone.
+ */
+async function cancelQueuedAutoApply(
+  repoPath: string,
+  branch: string,
+  baseBranch: string,
+): Promise<void> {
+  const current = await readComments(repoPath, branch, baseBranch)
+  const hasQueued = current.comments.some(
+    (comment) =>
+      comment.autoApplyDueAt !== undefined ||
+      comment.autoApplyPaused === true ||
+      isWaitingForAgent(comment),
+  )
+  if (!hasQueued) {
+    return
+  }
+  await mutateComments(repoPath, branch, baseBranch, (file) => {
+    for (const comment of file.comments) {
+      delete comment.autoApplyDueAt
+      delete comment.autoApplyPaused
+      delete comment.autoApplyPausedRemainingMs
+      if (isWaitingForAgent(comment)) {
+        delete comment.dispatched
+        delete comment.dispatchedAt
+      }
+    }
+  })
+}
+
+function isWaitingForAgent(comment: Comment): boolean {
+  return comment.dispatched === true && comment.resolved !== true && !comment.applyingAt
 }
 
 type SchemaIssue = { path: (string | number)[]; message: string }

@@ -29,6 +29,14 @@ describe('commentApplyUiState', () => {
     assert.equal(state, 'manual')
   })
 
+  test('when auto apply is off and a countdown is stored then state is manual', () => {
+    const state = commentApplyUiState(
+      baseComment({ autoApplyDueAt: '2026-01-01T00:00:30.000Z' }),
+      false,
+    )
+    assert.equal(state, 'manual')
+  })
+
   test('when applyingAt then state is working', () => {
     const state = commentApplyUiState(
       baseComment({ dispatched: true, applyingAt: '2026-01-01T00:00:00.000Z' }),
