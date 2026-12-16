@@ -2719,16 +2719,57 @@ pre,
   opacity: 1;
 }
 
-.auto-apply-row {
+.apply-controls {
   display: flex;
   align-items: center;
   gap: 0.4rem;
   min-width: 0;
 }
 
-.auto-apply-toggle {
-  flex: 0 0 auto;
+.apply-button {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 1.6rem;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.2;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.apply-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.apply-button[data-tone='ready'] {
+  border-color: color-mix(in srgb, var(--edit-mark) 55%, transparent);
+  background: var(--edit-mark-bg);
+  color: var(--edit-mark);
+}
+
+.apply-button[data-tone='ready']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--edit-mark) 22%, var(--edit-mark-bg));
+}
+
+.apply-button[data-tone='busy'] {
+  opacity: 1;
+  cursor: progress;
+  animation: apply-button-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes apply-button-pulse {
+  50% {
+    opacity: 0.6;
+  }
 }
 
 .apply-driver-hint {
@@ -2736,11 +2777,6 @@ pre,
   font-size: 0.72rem;
   line-height: 1.35;
   color: var(--muted);
-}
-
-.apply-review-fixes-button {
-  width: 100%;
-  margin-top: 0.15rem;
 }
 
 .comment-dispatch-btn.is-dispatched {

@@ -28,7 +28,7 @@ import {
 } from './commitFilter'
 import { DiffStat } from './DiffStat'
 import { FileCount } from './FileCount'
-import { CheckboxIcon, CheckIcon } from './icons'
+import { CheckIcon } from './icons'
 import type {
   ApplyDriver,
   Comment,
@@ -40,13 +40,12 @@ import type {
   MetaResponse,
   RepoInfo,
 } from './types'
-import { missingAgentMessage, shortAgentLabel } from './agentLabels'
+import { ApplyControls } from './ApplyControls'
+import { countCommentsToApply } from './applyButtonState'
+import { missingAgentMessage } from './agentLabels'
 import { isInternalReviewBranch } from './internal-branches'
 import { parseViewUrl, replaceViewUrl } from './viewUrl'
 import './App.css'
-
-const AUTO_APPLY_TOOLTIP =
-  'When this is on, a new comment is sent to the agent by itself after a short delay. The agent then changes your code to fix it. When this is off, a comment is sent only when you send it or click "Apply comments".'
 
 /** One line under the agent picker, or null when nothing needs fixing. */
 function applyDriverHint(status: DriverStatus | undefined): string | null {
@@ -652,6 +651,7 @@ export default function App() {
 
   const ready = configIsReady(meta?.config ?? null)
   const autoApplyEnabled = meta?.config?.autoApply === true
+  const commentsToApplyCount = countCommentsToApply(comments)
   const chosenDriver: ApplyDriver =
     meta?.config?.autoApplyDriver ?? applyDrivers?.suggested ?? 'cursor'
   const chosenDriverStatus = applyDrivers?.drivers.find((status) => status.driver === chosenDriver)
@@ -1002,52 +1002,18 @@ export default function App() {
           </select>
         </div>
       </div>
-      <div className="field">
-        <div className="auto-apply-row">
-          <label
-            className="commit-filter-toggle auto-apply-toggle"
-            title={AUTO_APPLY_TOOLTIP}
-          >
-            <input
-              type="checkbox"
-              className="visually-hidden"
-              title={AUTO_APPLY_TOOLTIP}
-              checked={autoApplyEnabled}
-              disabled={!ready}
-              onChange={(e) => void toggleAutoApply(e.target.checked)}
-            />
-            <CheckboxIcon checked={autoApplyEnabled} />
-            Auto apply comments with
-          </label>
-          <select
-            id="apply-driver"
-            aria-label="Auto apply agent"
-            value={chosenDriver}
-            disabled={!ready || savingConfig}
-            onChange={(e) => void changeApplyDriver(e.target.value as ApplyDriver)}
-          >
-            {(['cursor', 'claude'] as const).map((driver) => (
-              <option key={driver} value={driver}>
-                {shortAgentLabel(driver)}
-              </option>
-            ))}
-          </select>
-        </div>
-        {driverHint ? <p className="apply-driver-hint">{driverHint}</p> : null}
-      </div>
-      {autoApplyEnabled ? null : (
-        <button
-          type="button"
-          className="btn ghost apply-review-fixes-button"
-          title={
-            'Give every open comment to the apply agent (it may split, combine or reorder commits), fold each "fix(review):" commit into its target commit, apply edited commit subjects and bodies, and rewrite the review branch.'
-          }
-          disabled={!ready || applyingReviewFixes}
-          onClick={() => void runApplyReviewFixes()}
-        >
-          {applyingReviewFixes ? 'Applying…' : 'Apply comments'}
-        </button>
-      )}
+      <ApplyControls
+        autoApply={autoApplyEnabled}
+        unresolvedCount={commentsToApplyCount}
+        applying={applyingReviewFixes}
+        disabled={!ready}
+        driver={chosenDriver}
+        driverDisabled={savingConfig}
+        onApply={() => void runApplyReviewFixes()}
+        onToggleAutoApply={(checked) => void toggleAutoApply(checked)}
+        onChangeDriver={(driver) => void changeApplyDriver(driver)}
+      />
+      {driverHint ? <p className="apply-driver-hint">{driverHint}</p> : null}
       {savingConfig ? <span className="muted updating-label">Updating…</span> : null}
     </div>
   )
