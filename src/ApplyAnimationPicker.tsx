@@ -8,6 +8,9 @@ export type ApplyAnimation = 'rainbow' | 'sparkles' | 'glow'
 const STORAGE_KEY = 'branch-review.applyAnimationDraft'
 const PREVIEW_MS = 3000
 
+// Temporary: while true, the apply button only plays the animation and sends no apply request.
+export const FAKE_APPLY_FOR_ANIMATION_DRAFT = true
+
 const ANIMATION_OPTIONS: { value: ApplyAnimation; label: string }[] = [
   { value: 'rainbow', label: 'Rainbow sweep' },
   { value: 'sparkles', label: 'Sparkles' },

@@ -4,6 +4,7 @@ import { shortAgentLabel } from './agentLabels'
 import {
   ApplyAnimationPicker,
   ApplySparkles,
+  FAKE_APPLY_FOR_ANIMATION_DRAFT,
   useApplyAnimationDraft,
 } from './ApplyAnimationPicker'
 import { buildApplyButtonState } from './applyButtonState'
@@ -143,7 +144,7 @@ export function ApplyControls({
         title={APPLY_BUTTON_TITLE}
         aria-busy={state.tone === 'busy' || undefined}
         disabled={disabled || state.disabled}
-        onClick={onApply}
+        onClick={FAKE_APPLY_FOR_ANIMATION_DRAFT ? animationDraft.startPreview : onApply}
       >
         {state.label}
         {state.tone === 'busy' ? <ApplySparkles animation={animationDraft.animation} /> : null}
