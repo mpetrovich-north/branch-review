@@ -1200,11 +1200,8 @@ export default function App() {
                                       <CommitShaCopy sha={c.sha} shortSha={c.shortSha} />
                                     </span>
                                     <span className="commit-row-stats">
-                                      <FileCount
-                                        className="commit-list-file-count"
-                                        count={c.fileCount}
-                                      />
-                                      <DiffStat {...c.stats} className="commit-list-diff-stat" />
+                                      <FileCount count={c.fileCount} />
+                                      <DiffStat {...c.stats} />
                                     </span>
                                   </span>
                                 </li>
