@@ -1,6 +1,16 @@
 import type { DiffFile } from './types'
 
-export type FileType = 'source' | 'tests' | 'generated' | 'configuration' | 'other'
+export type FileType =
+  | 'source'
+  | 'tests'
+  | 'generated'
+  | 'configuration'
+  | 'docs'
+  | 'infrastructure'
+  | 'styles'
+  | 'assets'
+  | 'migrations'
+  | 'other'
 
 export type FileTypeGroup = {
   type: FileType
@@ -13,6 +23,11 @@ const FILE_TYPE_LABELS: [FileType, string][] = [
   ['tests', 'Tests'],
   ['generated', 'Generated'],
   ['configuration', 'Configuration'],
+  ['docs', 'Docs'],
+  ['infrastructure', 'Infrastructure'],
+  ['styles', 'Styles'],
+  ['assets', 'Assets'],
+  ['migrations', 'Migrations and data'],
   ['other', 'Other'],
 ]
 
@@ -31,7 +46,47 @@ const GENERATED_NAME_PATTERN =
 const TEST_DIRS = new Set(['test', 'tests', '__tests__', 'spec', 'e2e'])
 const TEST_NAME_PATTERN = /(\.(test|spec)\.|^test_.+\.py$|_(test|spec)\.[^.]+$|^conftest\.py$)/
 
-const CONFIG_DIR_PREFIXES = ['.github/workflows/', '.circleci/']
+const MIGRATION_DIRS = new Set(['migrations'])
+const MIGRATION_NAME_PATTERN =
+  /(^migrations\.|api_permissions_mapping\.csv$|table_schema\.json$|\.postman_collection\.json$|^(swagger|openapi)[^/]*\.(ya?ml|json)$)/
+
+const INFRASTRUCTURE_DIRS = new Set(['terraform', 'helm', 'cloudformation'])
+const INFRASTRUCTURE_EXTENSIONS = new Set(['tf', 'tfvars', 'hcl', 'dockerfile'])
+const INFRASTRUCTURE_NAME_PATTERN = /^(dockerfile|docker-compose)(\.|$)/
+
+const STYLE_EXTENSIONS = new Set(['css', 'scss', 'sass', 'less'])
+const STYLE_TOKEN_DIRS = new Set(['styles', 'design'])
+
+const ASSET_DIRS = new Set(['static', 'public', 'assets'])
+const ASSET_EXTENSIONS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'svg',
+  'ico',
+  'avif',
+  'woff',
+  'woff2',
+  'ttf',
+  'otf',
+  'eot',
+  'zip',
+  'pdf',
+  'mp3',
+  'mp4',
+  'mov',
+  'webm',
+  'wav',
+  'ogg',
+  'm4a',
+])
+
+const DOC_DIRS = new Set(['docs', '.north-os', '.agent-os', '.planning', '.agents', '.claude'])
+const DOC_EXTENSIONS = new Set(['md', 'mdx', 'mmd', 'rst', 'txt'])
+
+const CONFIG_DIR_PREFIXES = ['.circleci/']
 const CONFIG_EXTENSIONS = new Set([
   'json',
   'jsonc',
@@ -44,16 +99,12 @@ const CONFIG_EXTENSIONS = new Set([
   'conf',
   'properties',
   'env',
-  'tf',
-  'tfvars',
-  'hcl',
   'csv',
   'tsv',
-  'dockerfile',
 ])
 const CONFIG_BASENAMES = new Set(['makefile', 'jenkinsfile', 'procfile', '.tool-versions'])
 const CONFIG_NAME_PATTERN =
-  /(^dockerfile(\.|$)|^\.env|\.config\.|^\.[\w-]*(ignore|rc|attributes|modules|config|version)(\.\w+)?$)/
+  /(^\.env|^requirements.*\.txt$|\.config\.|^\.[\w-]*(ignore|rc|attributes|modules|config|version)(\.\w+)?$)/
 
 const SOURCE_EXTENSIONS = new Set([
   'ts',
@@ -89,13 +140,8 @@ const SOURCE_EXTENSIONS = new Set([
   'svelte',
   'vue',
   'astro',
-  'css',
-  'scss',
-  'sass',
-  'less',
   'html',
   'htm',
-  'sql',
   'graphql',
   'gql',
   'proto',
@@ -107,7 +153,8 @@ const SOURCE_EXTENSIONS = new Set([
 ])
 
 /**
- * Classifies a file path. Precedence: generated, tests, configuration, source, other.
+ * Classifies a file path. Precedence: generated, tests, migrations and data, infrastructure,
+ * styles, assets, docs, configuration, source, other.
  */
 export function classifyFile(path: string): FileType {
   const segments = path.toLowerCase().split('/').filter(Boolean)
@@ -116,6 +163,11 @@ export function classifyFile(path: string): FileType {
 
   if (isGenerated(segments, name)) return 'generated'
   if (isTest(segments, name)) return 'tests'
+  if (isMigration(segments, name)) return 'migrations'
+  if (isInfrastructure(segments, name, extension)) return 'infrastructure'
+  if (isStyle(segments, name, extension)) return 'styles'
+  if (isAsset(segments, extension)) return 'assets'
+  if (isDocs(segments, name, extension)) return 'docs'
   if (isConfiguration(segments, name, extension)) return 'configuration'
   if (SOURCE_EXTENSIONS.has(extension)) return 'source'
   return 'other'
@@ -143,6 +195,38 @@ function isGenerated(dirs: string[], name: string): boolean {
 function isTest(dirs: string[], name: string): boolean {
   if (dirs.some((dir) => TEST_DIRS.has(dir))) return true
   return TEST_NAME_PATTERN.test(name)
+}
+
+function isMigration(dirs: string[], name: string): boolean {
+  if (dirs.some((dir) => MIGRATION_DIRS.has(dir))) return true
+  if (name.endsWith('.sql')) return true
+  return MIGRATION_NAME_PATTERN.test(name)
+}
+
+function isInfrastructure(dirs: string[], name: string, extension: string): boolean {
+  if (dirs.some((dir) => INFRASTRUCTURE_DIRS.has(dir))) return true
+  if (INFRASTRUCTURE_EXTENSIONS.has(extension)) return true
+  if (INFRASTRUCTURE_NAME_PATTERN.test(name)) return true
+  const isGithubWorkflow = dirs[0] === '.github' && dirs[1] === 'workflows'
+  const isGithubYaml = dirs[0] === '.github' && (extension === 'yml' || extension === 'yaml')
+  return isGithubWorkflow || isGithubYaml
+}
+
+function isStyle(dirs: string[], name: string, extension: string): boolean {
+  if (STYLE_EXTENSIONS.has(extension)) return true
+  const isTokenFile = name.startsWith('tokens') && extension === 'json'
+  return isTokenFile && dirs.some((dir) => STYLE_TOKEN_DIRS.has(dir))
+}
+
+function isAsset(dirs: string[], extension: string): boolean {
+  if (dirs.some((dir) => ASSET_DIRS.has(dir))) return true
+  return ASSET_EXTENSIONS.has(extension)
+}
+
+function isDocs(dirs: string[], name: string, extension: string): boolean {
+  if (dirs.some((dir) => DOC_DIRS.has(dir))) return true
+  if (name.startsWith('requirements') || name === 'cmakelists.txt') return false
+  return DOC_EXTENSIONS.has(extension)
 }
 
 function isConfiguration(dirs: string[], name: string, extension: string): boolean {

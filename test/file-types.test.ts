@@ -66,20 +66,14 @@ describe("classifyFile", () => {
         "tsconfig.json",
         "tsconfig.app.json",
         ".oxlintrc.json",
-        "docker-compose.yml",
         "config.yaml",
         "pyproject.toml",
         "setup.ini",
         ".env",
         ".env.local",
-        "infra/main.tf",
-        "infra/prod.tfvars",
-        "infra/providers.hcl",
         "data/rates.csv",
         "data/rates.tsv",
-        "Dockerfile",
-        "Dockerfile.dev",
-        "api/app.dockerfile",
+        "services/ai/code/requirements.txt",
         "Makefile",
         "vite.config.ts",
         "tailwind.config.js",
@@ -88,7 +82,6 @@ describe("classifyFile", () => {
         ".dockerignore",
         ".prettierrc",
         ".eslintrc.cjs",
-        ".github/workflows/ci.yml",
         ".circleci/config.yml",
         "Jenkinsfile",
       ],
@@ -110,25 +103,109 @@ describe("classifyFile", () => {
         "lib/user.rb",
         "src/Row.svelte",
         "src/Row.vue",
-        "src/App.css",
-        "src/App.scss",
-        "public/index.html",
-        "db/schema.sql",
+        "src/index.html",
         "scripts/deploy.sh",
       ],
     },
     {
-      title: "when the path is docs, an image, or unknown then it is other",
-      type: "other",
+      title: "when the path is docs or an agent notes directory then it is docs",
+      type: "docs",
       paths: [
         "README.md",
         "docs/guide.mdx",
         "notes.txt",
+        "docs/architecture.mmd",
+        "docs/index.rst",
+        ".github/pull_request_template.md",
+        "services/cost/lambdas/ingest/README.md",
+        ".north-os/specs/PD-1689/spec.json",
+        ".agent-os/product/roadmap.md",
+        ".planning/phase-1.md",
+        ".agents/skills/tdd/SKILL.md",
+        ".claude/settings.json",
+      ],
+    },
+    {
+      title: "when the path is infrastructure as code or a deploy pipeline then it is infrastructure",
+      type: "infrastructure",
+      paths: [
+        "infra/main.tf",
+        "infra/prod.tfvars",
+        "infra/providers.hcl",
+        "infra/vpc.tftest.hcl",
+        "services/cost/terraform/README.md",
+        "services/cost/terraform/modules/queue/main.tf",
+        "deploy/helm/values.yaml",
+        "cloudformation/stack.json",
+        "Dockerfile",
+        "Dockerfile.dev",
+        "api/app.dockerfile",
+        "docker-compose.yml",
+        "docker-compose.override.yml",
+        ".github/workflows/ci.yml",
+        ".github/workflows/scripts/notify.sh",
+        ".github/dependabot.yml",
+      ],
+    },
+    {
+      title: "when the path is a stylesheet or design token file then it is styles",
+      type: "styles",
+      paths: [
+        "src/App.css",
+        "src/App.scss",
+        "src/theme.sass",
+        "src/theme.less",
+        "frontend/web/src/styles/tokens.json",
+        "design/tokens.colors.json",
+        "public/theme.css",
+      ],
+    },
+    {
+      title: "when the path is an image, font, archive, media, or under a static directory then it is assets",
+      type: "assets",
+      paths: [
         "public/logo.png",
         "public/icon.svg",
-        "LICENSE",
-        "CMakeLists.txt",
+        "src/photo.jpg",
+        "src/photo.jpeg",
+        "src/anim.gif",
+        "src/hero.webp",
+        "src/favicon.ico",
+        "src/hero.avif",
+        "fonts/Inter.woff2",
+        "fonts/Inter.woff",
+        "fonts/Inter.ttf",
+        "fonts/Inter.otf",
+        "fonts/Inter.eot",
+        "exports/report.pdf",
+        "exports/bundle.zip",
+        "media/demo.mp4",
+        "public/index.html",
+        "frontend/web/static/robots.txt",
+        "frontend/web/src/lib/assets/logo.ts",
       ],
+    },
+    {
+      title: "when the path is SQL, a migration, an API mapping, or a spec file then it is migrations and data",
+      type: "migrations",
+      paths: [
+        "db/schema.sql",
+        "services/cost/migrations/0001_init.py",
+        "services/cost/lambdas/ingest/migrations.py",
+        "docs/Cost_API_Permissions_Mapping.csv",
+        "services/cost/Cost_API_Permissions_Mapping.csv",
+        "services/cost/saved_view_table_schema.json",
+        "api/north.postman_collection.json",
+        "api/swagger.yaml",
+        "api/swagger-v2.yml",
+        "api/openapi.json",
+        "api/openapi.yaml",
+      ],
+    },
+    {
+      title: "when the path is unknown then it is other",
+      type: "other",
+      paths: ["LICENSE", "CMakeLists.txt"],
     },
   ];
 
@@ -154,6 +231,25 @@ describe("classifyFile", () => {
   it("when a file is config and also source shaped then it is configuration", () => {
     assert.equal(classifyFile("vite.config.ts"), "configuration");
     assert.equal(classifyFile(".eslintrc.cjs"), "configuration");
+  });
+
+  it("when a file is a Terraform or Dockerfile then it is infrastructure and not configuration", () => {
+    assert.equal(classifyFile("infra/main.tf"), "infrastructure");
+    assert.equal(classifyFile("Dockerfile"), "infrastructure");
+    assert.equal(classifyFile("Makefile"), "configuration");
+  });
+
+  it("when a CSV is not a permissions mapping then it stays configuration", () => {
+    assert.equal(classifyFile("data/rates.csv"), "configuration");
+    assert.equal(classifyFile("data/migrations/rates.csv"), "migrations");
+  });
+
+  it("when a file sits in a more specific group and a docs directory then the specific group wins", () => {
+    assert.equal(classifyFile("docs/schema.sql"), "migrations");
+    assert.equal(classifyFile("docs/site.css"), "styles");
+    assert.equal(classifyFile("docs/diagram.png"), "assets");
+    assert.equal(classifyFile("docs/package-lock.json"), "generated");
+    assert.equal(classifyFile("docs/guide.test.ts"), "tests");
   });
 
   it("when the directory name only contains a test word then it is not a test", () => {
@@ -186,7 +282,38 @@ describe("groupFilesByType", () => {
       ["Tests", ["test/a.test.ts"]],
       ["Generated", ["uv.lock"]],
       ["Configuration", ["package.json"]],
-      ["Other", ["README.md"]],
+      ["Docs", ["README.md"]],
+    ]);
+  });
+
+  it("when every type is present then sections follow the full fixed order", () => {
+    const files = [
+      buildFile("LICENSE"),
+      buildFile("db/schema.sql"),
+      buildFile("public/logo.png"),
+      buildFile("src/App.css"),
+      buildFile("infra/main.tf"),
+      buildFile("README.md"),
+      buildFile("package.json"),
+      buildFile("uv.lock"),
+      buildFile("test/a.test.ts"),
+      buildFile("src/a.ts"),
+    ];
+
+    const groups = groupFilesByType(files);
+
+    const labels = groups.map((group) => group.label);
+    assert.deepEqual(labels, [
+      "Source",
+      "Tests",
+      "Generated",
+      "Configuration",
+      "Docs",
+      "Infrastructure",
+      "Styles",
+      "Assets",
+      "Migrations and data",
+      "Other",
     ]);
   });
 
