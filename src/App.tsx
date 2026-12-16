@@ -16,6 +16,7 @@ import {
 } from './api'
 import { countOpenCommentsBySha, hasMessageEdit } from './comments'
 import { CommitReview } from './CommitReview'
+import { CommitShaCopy } from './CommitShaCopy'
 import { DiffStat } from './DiffStat'
 import { CheckboxIcon, CommentBubbleIcon, CheckIcon, InfoIcon } from './icons'
 import type {
@@ -1166,7 +1167,7 @@ export default function App() {
                                   ) : null}
                                   <span className="sha-row">
                                     <span className="sha-row-main">
-                                      <code className="sha">{c.shortSha}</code>
+                                      <CommitShaCopy sha={c.sha} shortSha={c.shortSha} />
                                       {commentCount > 0 ? (
                                         <span
                                           className="commit-list-comments"

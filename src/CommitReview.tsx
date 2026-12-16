@@ -61,7 +61,6 @@ import {
   CheckboxIcon,
   CollapseAllIcon,
   CommentBubbleIcon,
-  CommitIcon,
   EditIcon,
   ExpandAllIcon,
   FileIcon,
@@ -83,6 +82,7 @@ import {
   type GapExpansions,
 } from './expandGaps'
 import { countFileDiffStats, DiffStat, sumDiffStats } from './DiffStat'
+import { CommitShaCopy } from './CommitShaCopy'
 import {
   hideWhitespaceOnlyChanges,
   readStoredShowWhitespace,
@@ -2883,10 +2883,7 @@ export function CommitReview({
               onReset={() => resetMessageField('subject')}
             />
             <p className="meta commit-title-meta">
-              <span className="sha-with-icon">
-                <CommitIcon className="commit-hash-icon" />
-                <code className="sha">{commit.shortSha}</code>
-              </span>
+              <CommitShaCopy sha={commit.sha} shortSha={commit.shortSha} />
               <span className="sep">·</span>
               {commit.authorName}
               <span className="sep">·</span>

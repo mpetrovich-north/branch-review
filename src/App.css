@@ -771,8 +771,7 @@ pre,
   min-width: 0;
 }
 
-.commit-list .sha {
-  color: var(--muted);
+.commit-list .commit-sha-copy {
   font-size: 0.7rem;
 }
 
@@ -1103,16 +1102,60 @@ pre,
   font-size: 0.8rem;
 }
 
-.sha-with-icon {
+.commit-sha-copy {
   display: inline-flex;
   align-items: center;
   gap: 0.28rem;
   min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
 }
 
-.commit-hash-icon {
+.commit-sha-copy:hover,
+.commit-sha-copy:focus-visible {
+  color: var(--text);
+}
+
+.commit-sha-copy .sha {
+  font-size: inherit;
+}
+
+.commit-sha-copy-icons {
+  display: inline-grid;
   flex: 0 0 auto;
-  color: var(--muted);
+}
+
+.commit-sha-copy-icons > svg {
+  grid-area: 1 / 1;
+}
+
+.commit-sha-copy-copy,
+.commit-sha-copy-check {
+  visibility: hidden;
+}
+
+.commit-sha-copy:hover .commit-sha-copy-commit,
+.commit-sha-copy:focus-visible .commit-sha-copy-commit {
+  visibility: hidden;
+}
+
+.commit-sha-copy:hover .commit-sha-copy-copy,
+.commit-sha-copy:focus-visible .commit-sha-copy-copy {
+  visibility: visible;
+}
+
+.commit-sha-copy.is-copied .commit-sha-copy-commit,
+.commit-sha-copy.is-copied .commit-sha-copy-copy {
+  visibility: hidden;
+}
+
+.commit-sha-copy.is-copied .commit-sha-copy-check {
+  visibility: visible;
 }
 
 .commit-message-content {

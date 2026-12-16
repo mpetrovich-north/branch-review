@@ -167,6 +167,29 @@ export function CommitIcon(props: IconProps) {
   )
 }
 
+export function CopyIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect
+        x="5.25"
+        y="5.25"
+        width="8"
+        height="8"
+        rx="1.25"
+        stroke="currentColor"
+        strokeWidth="1.25"
+      />
+      <path
+        d="M10.75 5.25v-1A1.25 1.25 0 0 0 9.5 3h-5.25A1.25 1.25 0 0 0 3 4.25V9.5a1.25 1.25 0 0 0 1.25 1.25h1"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  )
+}
+
 /** Two arrows from below that join into one shared head. */
 export function MergeIcon(props: IconProps) {
   return (
