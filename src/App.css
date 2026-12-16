@@ -786,7 +786,6 @@ pre,
 }
 
 .commit-toolbar {
-  --file-list-below-header-gap: 0.35rem;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -1334,15 +1333,18 @@ pre,
   --diff-file-header-clearance: calc(
     (var(--diff-file-header-pad-y) * 2) + 1.6rem + 2px
   );
-  --file-list-chip-slot: 5.75rem;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: var(--file-list-width, 260px) minmax(0, 1fr);
   gap: 0;
   align-items: start;
 }
 
+.diff-layout.files-collapsed {
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+}
+
 .diff-files {
-  grid-column: 1;
+  grid-column: 2;
   grid-row: 1;
   display: flex;
   flex-direction: column;
@@ -1367,109 +1369,52 @@ pre,
   border-bottom: 0;
 }
 
-.file-list-chip,
 .file-list {
-  --file-list-glass: color-mix(in srgb, var(--surface) 58%, transparent);
-  --file-list-glass-border: color-mix(in srgb, var(--border) 45%, transparent);
-  --file-list-shadow: var(--overlay-shadow);
+  grid-column: 1;
+  grid-row: 1;
+  position: sticky;
+  top: calc(var(--sticky-top) + var(--commit-header-sticky-height, 0px));
+  height: calc(100vh - var(--sticky-top) - var(--commit-header-sticky-height, 0px));
   box-sizing: border-box;
-  background: var(--file-list-glass);
-  border: 1px solid var(--file-list-glass-border);
-  -webkit-backdrop-filter: blur(28px) saturate(1.45);
-  backdrop-filter: blur(28px) saturate(1.45);
+  background: var(--surface);
+  border-right: 1px solid var(--border);
   overflow: hidden;
   display: flex;
   flex-direction: column;
   min-width: 0;
-  pointer-events: auto;
-  transform-origin: top right;
-}
-
-/* Always-visible chip in the commit toolbar, below the pagination buttons. */
-.file-list-chip {
-  width: max-content;
-  min-width: var(--file-list-chip-slot);
-  height: 1.6rem;
-  min-height: 1.6rem;
-  max-height: 1.6rem;
-  padding: 0 0.35rem 0 0.55rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  justify-content: center;
-  cursor: pointer;
-  box-shadow: none;
-  opacity: 1;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  appearance: none;
-}
-
-.file-list-chip .file-list-heading {
-  height: 100%;
-  gap: 0.35rem;
-}
-
-.file-list-chip h3 {
-  padding: 0;
-  font-size: 0.75rem;
-  font-weight: 400;
-  letter-spacing: 0;
-  line-height: 1;
-  text-transform: none;
-  color: var(--muted);
-  white-space: nowrap;
-  margin: 0;
-  font-family: var(--mono);
-}
-
-.file-list-chip .file-list-toggle {
-  width: 1.1rem;
-  height: 1.1rem;
-}
-
-.file-list-chip:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.file-list-chip:hover h3,
-.file-list-chip:hover .file-list-toggle {
-  color: var(--accent);
-}
-
-.file-list-anchor {
-  position: relative;
-  align-self: flex-end;
-}
-
-.file-list {
-  position: absolute;
-  /* Open directly below the files chip, right-aligned with it. */
-  top: calc(100% + var(--file-list-below-header-gap));
-  right: 0;
-  z-index: 110;
-  width: var(--file-list-width, max-content);
-  max-width: min(30rem, calc(100vw - 2.2rem));
-  max-height: calc(
-    100vh - var(--sticky-top) - var(--commit-header-sticky-height, 0px) -
-      var(--file-list-below-header-gap) - 1.5rem
-  );
-  padding: 0.55rem 0.55rem 0.45rem;
-  border-radius: 6px;
-  box-shadow: var(--file-list-shadow);
-}
-
-@media (prefers-color-scheme: dark) {
-  .file-list-chip,
-  .file-list {
-    --file-list-glass: color-mix(in srgb, var(--surface) 42%, transparent);
-    --file-list-glass-border: color-mix(in srgb, #fff 14%, transparent);
-  }
+  align-self: start;
 }
 
 .file-list-resize {
-  display: none;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+  z-index: 3;
+  touch-action: none;
+}
+
+.file-list-resize::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 2px;
+  background: transparent;
+  transition: background-color 0.12s ease;
+}
+
+.file-list-resize:hover::after,
+.file-list-resize:focus-visible::after,
+.diff-layout.is-resizing-files .file-list-resize::after {
+  background: var(--accent);
+}
+
+.file-list-resize:focus-visible {
+  outline: none;
 }
 
 .file-list-heading {
@@ -1479,6 +1424,17 @@ pre,
   gap: 0.35rem;
   flex: 0 0 auto;
   min-width: 0;
+  min-height: 2.35rem;
+  padding: 0.55rem 0.65rem 0.45rem 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.file-list.is-collapsed .file-list-heading {
+  justify-content: center;
+  align-items: stretch;
+  padding: 0;
+  border-bottom: 0;
+  min-height: 2.35rem;
 }
 
 .file-list-toggle {
@@ -1486,16 +1442,21 @@ pre,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.35rem;
+  height: 1.35rem;
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
   line-height: 0;
+}
+
+.file-list.is-collapsed .file-list-toggle {
+  width: 100%;
+  min-height: 2.35rem;
 }
 
 .file-list-toggle:hover {
@@ -1508,19 +1469,12 @@ pre,
   width: 14px;
   height: 14px;
   flex: 0 0 auto;
-  /* Same chevron as the sidebar toggle; rotate to point up when open. */
-  transform: rotate(-90deg);
-}
-
-.file-list-toggle-icon.is-collapsed {
-  /* Point down when the pane is closed. */
-  transform: rotate(90deg);
 }
 
 .file-list h3 {
   flex: 1 1 auto;
   margin: 0;
-  padding: 0.15rem 0.15rem 0.4rem 0.25rem;
+  padding: 0;
   font-family: var(--mono);
   font-size: 0.68rem;
   font-weight: 600;
@@ -1529,6 +1483,15 @@ pre,
   color: var(--muted);
   border-bottom: 0;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-list-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 0.35rem 0.5rem 0.75rem 0;
 }
 
 .file-list .empty {
@@ -1544,10 +1507,7 @@ pre,
 }
 
 .file-tree {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: 0.35rem 0 0.1rem;
+  padding: 0;
 }
 
 .file-tree-children {
@@ -2726,13 +2686,25 @@ pre,
   }
 
   .file-list {
+    position: static;
+    height: auto;
     max-height: 280px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
   }
 
-  .file-list-chip {
-    height: 1.6rem;
-    max-height: 1.6rem;
-    width: max-content;
+  .file-list.is-collapsed {
+    max-height: none;
+    height: auto;
+    border-bottom: 0;
+  }
+
+  .file-list-resize {
+    display: none;
+  }
+
+  .diff-layout.files-collapsed {
+    grid-template-columns: 1fr;
   }
 
   .diff-files {

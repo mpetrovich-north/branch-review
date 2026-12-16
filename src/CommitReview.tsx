@@ -9,6 +9,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
 } from 'react'
@@ -2070,56 +2071,57 @@ function FileDiffSection({
 }
 
 const SCROLL_SPY_OFFSET = 96
+const FILE_LIST_COLLAPSED_KEY = 'branch-review.fileListCollapsed'
+const FILE_LIST_WIDTH_KEY = 'branch-review.fileListWidth'
+const FILE_LIST_WIDTH_DEFAULT = 260
+const FILE_LIST_WIDTH_MIN = 180
 const FILE_LIST_WIDTH_MAX = 480
+const FILE_LIST_RESIZE_STEP = 16
 
-/** Intrinsic width needed to show every visible name (and badge) without clipping. */
-function measureFileListContentWidth(list: HTMLElement): number {
-  const listLeft = list.getBoundingClientRect().left
-  const listStyle = getComputedStyle(list)
-  const padRight = Number.parseFloat(listStyle.paddingRight) || 0
-  const borderRight = Number.parseFloat(listStyle.borderRightWidth) || 0
-  // border-box width must cover content end + list padding-right + border-right.
-  const trailing = padRight + borderRight
-  let needed = 0
+function clampFileListWidth(width: number): number {
+  const clamped = Math.min(
+    FILE_LIST_WIDTH_MAX,
+    Math.max(FILE_LIST_WIDTH_MIN, Math.round(width)),
+  )
+  return clamped
+}
 
-  const heading = list.querySelector('h3') as HTMLElement | null
-  if (heading) {
-    needed = Math.max(
-      needed,
-      heading.getBoundingClientRect().left + heading.scrollWidth - listLeft + trailing,
-    )
+function readStoredFileListCollapsed(): boolean {
+  try {
+    const collapsed = localStorage.getItem(FILE_LIST_COLLAPSED_KEY) === '1'
+    return collapsed
+  } catch {
+    return false
   }
+}
 
-  for (const name of list.querySelectorAll('.file-tree-name')) {
-    const el = name as HTMLElement
-    const row = el.closest('.file-tree-file, .file-tree-dir') as HTMLElement | null
-    if (!row) continue
-
-    const rowStyle = getComputedStyle(row)
-    const rowPadRight = Number.parseFloat(rowStyle.paddingRight) || 0
-    const gap = Number.parseFloat(rowStyle.columnGap || rowStyle.gap) || 0
-    const badge = row.querySelector('.badge') as HTMLElement | null
-
-    // scrollWidth equals the flex slot when text is not clipped; use a Range for
-    // the real glyph width so short labels do not inflate, and long ones stay exact.
-    let nameWidth = el.scrollWidth
-    if (el.scrollWidth <= el.clientWidth + 1) {
-      const range = document.createRange()
-      range.selectNodeContents(el)
-      nameWidth = range.getBoundingClientRect().width
-    }
-
-    let contentEnd = el.getBoundingClientRect().left + nameWidth
-    if (badge) {
-      contentEnd += gap + badge.getBoundingClientRect().width
-    }
-    contentEnd += rowPadRight
-
-    needed = Math.max(needed, contentEnd - listLeft + trailing)
+function writeStoredFileListCollapsed(collapsed: boolean): void {
+  try {
+    localStorage.setItem(FILE_LIST_COLLAPSED_KEY, collapsed ? '1' : '0')
+  } catch {
+    /* ignore */
   }
+}
 
-  // Subpixel AA / rounding can still clip by a hair without a small buffer.
-  return Math.min(FILE_LIST_WIDTH_MAX, Math.ceil(needed + 1))
+function readStoredFileListWidth(): number {
+  try {
+    const raw = localStorage.getItem(FILE_LIST_WIDTH_KEY)
+    if (!raw) return FILE_LIST_WIDTH_DEFAULT
+    const parsed = Number.parseInt(raw, 10)
+    if (!Number.isFinite(parsed)) return FILE_LIST_WIDTH_DEFAULT
+    const clamped = clampFileListWidth(parsed)
+    return clamped
+  } catch {
+    return FILE_LIST_WIDTH_DEFAULT
+  }
+}
+
+function writeStoredFileListWidth(width: number): void {
+  try {
+    localStorage.setItem(FILE_LIST_WIDTH_KEY, String(clampFileListWidth(width)))
+  } catch {
+    /* ignore */
+  }
 }
 
 export function CommitReview({
@@ -2154,11 +2156,10 @@ export function CommitReview({
   const commitStuckSentinelRef = useRef<HTMLDivElement>(null)
   const [commitStuck, setCommitStuck] = useState(false)
   const [nameHover, setNameHover] = useState<NameHover | null>(null)
-  const fileListRef = useRef<HTMLElement | null>(null)
-  const fileListWidthFloorRef = useRef(0)
-  const fileListWidthShaRef = useRef(commit.sha)
-  const [fileListWidth, setFileListWidth] = useState(0)
-  const [fileListCollapsed, setFileListCollapsed] = useState(true)
+  const [fileListWidth, setFileListWidth] = useState(readStoredFileListWidth)
+  const [resizingFileList, setResizingFileList] = useState(false)
+  const resizeCleanupRef = useRef<(() => void) | null>(null)
+  const [fileListCollapsed, setFileListCollapsedState] = useState(readStoredFileListCollapsed)
   const [showWhitespace, setShowWhitespace] = useState(readStoredShowWhitespace)
   const [, setApplyClock] = useState(0)
 
@@ -2226,8 +2227,80 @@ export function CommitReview({
     })
   }
 
-  function toggleFileListCollapsed() {
-    setFileListCollapsed((prev) => !prev)
+  function setFileListCollapsed(collapsed: boolean) {
+    setFileListCollapsedState(collapsed)
+    writeStoredFileListCollapsed(collapsed)
+    if (collapsed) {
+      setNameHover(null)
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.()
+    }
+  }, [])
+
+  function handleFileListResizeStart(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return
+    event.preventDefault()
+    resizeCleanupRef.current?.()
+    setNameHover(null)
+    setResizingFileList(true)
+
+    const startX = event.clientX
+    const startWidth = fileListWidth
+    let latestWidth = startWidth
+    const prevUserSelect = document.body.style.userSelect
+    const prevCursor = document.body.style.cursor
+    document.body.style.userSelect = 'none'
+    document.body.style.cursor = 'ew-resize'
+
+    const onMove = (moveEvent: PointerEvent) => {
+      latestWidth = clampFileListWidth(startWidth + (moveEvent.clientX - startX))
+      setFileListWidth(latestWidth)
+    }
+
+    const finish = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+      document.body.style.userSelect = prevUserSelect
+      document.body.style.cursor = prevCursor
+      resizeCleanupRef.current = null
+      setResizingFileList(false)
+      writeStoredFileListWidth(latestWidth)
+    }
+
+    resizeCleanupRef.current = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+      document.body.style.userSelect = prevUserSelect
+      document.body.style.cursor = prevCursor
+      resizeCleanupRef.current = null
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
+  }
+
+  function handleFileListResizeKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    let next: number | null = null
+    if (event.key === 'ArrowLeft') {
+      next = clampFileListWidth(fileListWidth - FILE_LIST_RESIZE_STEP)
+    } else if (event.key === 'ArrowRight') {
+      next = clampFileListWidth(fileListWidth + FILE_LIST_RESIZE_STEP)
+    } else if (event.key === 'Home') {
+      next = FILE_LIST_WIDTH_MIN
+    } else if (event.key === 'End') {
+      next = FILE_LIST_WIDTH_MAX
+    }
+    if (next === null) return
+    event.preventDefault()
+    setFileListWidth(next)
+    writeStoredFileListWidth(next)
   }
 
   const fileTree = useMemo(() => buildFileTree(files), [files])
@@ -2452,25 +2525,7 @@ export function CommitReview({
     clearDrafts()
     setExpandedDirs(new Set(collectDirPaths(fileTree)))
     setNameHover(null)
-    setFileListCollapsed(true)
   }, [commit.sha, files, fileTree, initialFilePath])
-
-  // Grow the floating file list to fit visible labels; never shrink on collapse.
-  useLayoutEffect(() => {
-    if (fileListCollapsed) return
-    const list = fileListRef.current
-    if (!list) return
-
-    if (fileListWidthShaRef.current !== commit.sha) {
-      fileListWidthShaRef.current = commit.sha
-      fileListWidthFloorRef.current = 0
-    }
-
-    const needed = measureFileListContentWidth(list)
-    const next = Math.max(fileListWidthFloorRef.current, needed)
-    fileListWidthFloorRef.current = next
-    setFileListWidth((prev) => (prev === next ? prev : next))
-  }, [commit.sha, expandedDirs, files, commentCounts, fileTree, fileListCollapsed])
 
   useEffect(() => {
     onFilePathChange?.(activePath || null)
@@ -2870,74 +2925,6 @@ export function CommitReview({
                 </button>
               </div>
             </div>
-            <div
-              className="file-list-anchor"
-              style={
-                {
-                  '--file-list-width':
-                    fileListWidth > 0 ? `${fileListWidth}px` : 'max-content',
-                } as CSSProperties
-              }
-            >
-              <button
-                type="button"
-                className="file-list-chip"
-                aria-expanded={!fileListCollapsed}
-                aria-label={fileListCollapsed ? 'Expand file list' : 'Collapse file list'}
-                title={fileListCollapsed ? 'Expand file list' : 'Collapse file list'}
-                onClick={toggleFileListCollapsed}
-              >
-                <div className="file-list-heading">
-                  <h3>
-                    {files.length} {files.length === 1 ? 'file' : 'files'}
-                  </h3>
-                  <span className="file-list-toggle" aria-hidden="true">
-                    <svg
-                      className={`file-list-toggle-icon${fileListCollapsed ? ' is-collapsed' : ''}`}
-                      viewBox="0 0 16 16"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M6.5 3.25 11 8l-4.5 4.75"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </span>
-                </div>
-              </button>
-              {!fileListCollapsed ? (
-                <aside
-                  className="file-list"
-                  ref={fileListRef}
-                >
-                  <div className="file-list-heading">
-                    <h3>
-                      {files.length} {files.length === 1 ? 'file' : 'files'}
-                    </h3>
-                  </div>
-                  {files.length === 0 ? (
-                    <p className="empty">No files in this commit.</p>
-                  ) : (
-                    <FileTree
-                      nodes={fileTree}
-                      depth={0}
-                      activePath={activePath || undefined}
-                      expanded={expandedDirs}
-                      commentCounts={commentCounts}
-                      overflowHoverPath={nameHover?.path ?? null}
-                      onToggleDir={toggleDir}
-                      onSelectFile={selectFile}
-                      onNameHover={handleNameHover}
-                      onNameLeave={handleNameLeave}
-                    />
-                  )}
-                </aside>
-              ) : null}
-            </div>
           </div>
         </div>
 
@@ -3000,7 +2987,109 @@ export function CommitReview({
         </div>
       </section>
 
-      <div className="diff-layout">
+      <div
+        className={`diff-layout${fileListCollapsed ? ' files-collapsed' : ''}${resizingFileList ? ' is-resizing-files' : ''}`}
+        style={{ '--file-list-width': `${fileListWidth}px` } as CSSProperties}
+      >
+        <aside className={`file-list${fileListCollapsed ? ' is-collapsed' : ''}`}>
+          <div className="file-list-heading">
+            {fileListCollapsed ? (
+              <button
+                type="button"
+                className="file-list-toggle"
+                aria-expanded={false}
+                aria-label="Show files"
+                title="Show files"
+                onClick={() => setFileListCollapsed(false)}
+              >
+                <svg
+                  className="file-list-toggle-icon"
+                  viewBox="0 0 16 16"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M6.5 3.25 11 8l-4.5 4.75"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <span className="visually-hidden">Show files</span>
+              </button>
+            ) : (
+              <>
+                <h3>
+                  {files.length} {files.length === 1 ? 'file' : 'files'}
+                </h3>
+                <button
+                  type="button"
+                  className="file-list-toggle"
+                  aria-expanded={true}
+                  aria-controls="file-list-body"
+                  aria-label="Hide files"
+                  title="Hide files"
+                  onClick={() => setFileListCollapsed(true)}
+                >
+                  <svg
+                    className="file-list-toggle-icon"
+                    viewBox="0 0 16 16"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M9.5 3.25 5 8l4.5 4.75"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                  <span className="visually-hidden">Hide files</span>
+                </button>
+              </>
+            )}
+          </div>
+          {!fileListCollapsed ? (
+            <>
+              <div
+                id="file-list-body"
+                className="file-list-body"
+                onScroll={() => setNameHover(null)}
+              >
+                {files.length === 0 ? (
+                  <p className="empty">No files in this commit.</p>
+                ) : (
+                  <FileTree
+                    nodes={fileTree}
+                    depth={0}
+                    activePath={activePath || undefined}
+                    expanded={expandedDirs}
+                    commentCounts={commentCounts}
+                    overflowHoverPath={nameHover?.path ?? null}
+                    onToggleDir={toggleDir}
+                    onSelectFile={selectFile}
+                    onNameHover={handleNameHover}
+                    onNameLeave={handleNameLeave}
+                  />
+                )}
+              </div>
+              <div
+                className="file-list-resize"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize file list"
+                aria-valuemin={FILE_LIST_WIDTH_MIN}
+                aria-valuemax={FILE_LIST_WIDTH_MAX}
+                aria-valuenow={fileListWidth}
+                tabIndex={0}
+                onPointerDown={handleFileListResizeStart}
+                onKeyDown={handleFileListResizeKeyDown}
+              />
+            </>
+          ) : null}
+        </aside>
         <div className="diff-files">
           {files.length === 0 ? (
             <p className="empty">No files in this commit.</p>
