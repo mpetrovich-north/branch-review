@@ -56,6 +56,19 @@ describe('listBranches', () => {
     assert.deepEqual(branches.remote, ['origin/mine'])
   })
 
+  it('when a kept remote branch is authored by someone else then it is listed', async (t) => {
+    const fixture = await createFixtureRepo()
+    t.after(() => fixture.cleanup())
+    const { repoPath } = fixture
+    await setUserEmail(repoPath, 'me@example.com')
+    await addRemoteBranch(repoPath, 'origin/theirs', 'other@example.com')
+    await addRemoteBranch(repoPath, 'origin/other', 'other@example.com')
+
+    const branches = await listBranches(repoPath, 'mine', ['origin/theirs'])
+
+    assert.deepEqual(branches.remote, ['origin/theirs'])
+  })
+
   it('when origin main is authored by someone else then it is still listed first', async (t) => {
     const fixture = await createFixtureRepo()
     t.after(() => fixture.cleanup())

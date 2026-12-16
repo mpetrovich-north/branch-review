@@ -567,6 +567,7 @@ type GitUser = {
 export async function listBranches(
   repoPath: string,
   remotes: RemoteBranchFilter = 'mine',
+  keptRemotes: string[] = [],
 ): Promise<BranchLists> {
   const localOut = await git(repoPath, [
     'for-each-ref',
@@ -578,7 +579,8 @@ export async function listBranches(
     .map((line) => line.trim())
     .filter(Boolean)
   const local = sortBranchNames(localNames.filter((name) => !isInternalReviewBranch(name)))
-  const remote = remotes === 'none' ? [] : await listRemoteBranches(repoPath, remotes)
+  const remote =
+    remotes === 'none' ? [] : await listRemoteBranches(repoPath, remotes, keptRemotes)
 
   return { local, remote }
 }
@@ -586,13 +588,18 @@ export async function listBranches(
 async function listRemoteBranches(
   repoPath: string,
   filter: Exclude<RemoteBranchFilter, 'none'>,
+  keptRemotes: string[],
 ): Promise<string[]> {
   const refs = await listRemoteRefs(repoPath)
   const headTarget = await findRemoteHeadTarget(repoPath)
   const defaultName = findDefaultRemoteBranch(headTarget, refs)
   const user = filter === 'mine' ? await findGitUser(repoPath) : null
   const wanted = refs.filter(
-    (ref) => filter === 'all' || ref.name === defaultName || isAuthoredBy(ref, user),
+    (ref) =>
+      filter === 'all' ||
+      ref.name === defaultName ||
+      keptRemotes.includes(ref.name) ||
+      isAuthoredBy(ref, user),
   )
   const names = wanted
     .map((ref) => ref.name)

@@ -223,7 +223,8 @@ app.get(
     const repoPath = await resolveRepo(req)
     const checkedOutBranch = await getCheckedOutBranch(repoPath)
     const config = await readConfig(repoPath)
-    const branches = await listBranches(repoPath)
+    const keptRemotes = config?.baseBranch ? [config.baseBranch] : []
+    const branches = await listBranches(repoPath, 'mine', keptRemotes)
     const defaultBaseBranch = await detectDefaultBranch(repoPath)
     const defaultReviewBranch = checkedOutBranch
     const suggestFor = config?.reviewBranch ?? defaultReviewBranch
