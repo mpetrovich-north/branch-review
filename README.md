@@ -26,7 +26,7 @@ npx branch-review /path/to/projects
 npx branch-review /path/to/your/repo
 ```
 
-You can also choose **Change directory…** in the Repo list. That choice is
+You can also choose **Other...** in the Repo list. That choice is
 remembered for later visits unless you start with a path argument.
 
 Dev (Vite UI on :5173, API on :8787):
