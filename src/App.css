@@ -559,41 +559,6 @@ pre,
   flex: 0 0 auto;
 }
 
-.commit-filter-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  margin: 0;
-  font: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  color: inherit;
-  cursor: pointer;
-  user-select: none;
-}
-
-.commit-filter-toggle svg {
-  width: 12px;
-  height: 12px;
-  flex-shrink: 0;
-  color: var(--muted);
-  translate: 0 -1px;
-}
-
-.commit-filter-toggle:hover svg,
-.commit-filter-toggle:has(input:focus-visible) svg {
-  color: var(--text);
-}
-
-.commit-filter-toggle:has(input:checked) svg {
-  color: var(--control);
-}
-
-.commit-filter-toggle:has(input:checked):hover svg,
-.commit-filter-toggle:has(input:checked):has(input:focus-visible) svg {
-  color: var(--control-hover);
-}
-
 .commit-list-body {
   position: relative;
   z-index: 1;
