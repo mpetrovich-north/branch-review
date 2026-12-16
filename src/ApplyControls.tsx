@@ -6,7 +6,6 @@ import { CheckIcon, SlidersIcon } from './icons'
 import type { ApplyDriver } from './types'
 
 const MENU_GAP_PX = 4
-const PREVIEW_MS = 3000
 
 const APPLY_DRIVERS = ['cursor', 'claude'] as const
 
@@ -42,15 +41,7 @@ export function ApplyControls({
   const menuRef = useRef<HTMLDivElement | null>(null)
   const agentLabelId = useId()
   const open = position !== null
-  const [previewing, setPreviewing] = useState(false)
-  const previewTimer = useRef<number | undefined>(undefined)
-  const state = buildApplyButtonState({
-    autoApply,
-    unresolvedCount,
-    applying: applying || previewing,
-  })
-
-  useEffect(() => () => window.clearTimeout(previewTimer.current), [])
+  const state = buildApplyButtonState({ autoApply, unresolvedCount, applying })
 
   useEffect(() => {
     if (!open) return
@@ -100,12 +91,6 @@ export function ApplyControls({
   function selectDriver(next: ApplyDriver) {
     onChangeDriver(next)
     closeAndFocusButton()
-  }
-
-  function previewApplying() {
-    window.clearTimeout(previewTimer.current)
-    setPreviewing(true)
-    previewTimer.current = window.setTimeout(() => setPreviewing(false), PREVIEW_MS)
   }
 
   function onMenuKeyDown(e: KeyboardEvent<HTMLDivElement>) {
@@ -212,17 +197,6 @@ export function ApplyControls({
                   </button>
                 ))}
               </div>
-              <div className="diff-options-separator" role="separator" />
-              <button
-                type="button"
-                role="menuitem"
-                className="diff-options-item"
-                tabIndex={-1}
-                onClick={previewApplying}
-              >
-                <span className="diff-options-check" />
-                Preview applying animation
-              </button>
             </div>,
             document.body,
           )
