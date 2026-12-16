@@ -689,6 +689,7 @@ pre,
 }
 
 .commit-list .subject {
+  font-family: var(--mono);
   font-size: 0.85rem;
   color: inherit;
   /* Break very long unbroken words instead of widening the list. */
@@ -821,7 +822,6 @@ pre,
 .commit-title-block {
   min-width: 0;
   flex: 1 1 auto;
-  max-width: min(100%, calc(80ch + 0.7rem + 2px));
 }
 
 .commit-message-header h2 {
@@ -840,20 +840,13 @@ pre,
   cursor: pointer;
 }
 
-.commit-display-subject {
-  /* Cancel .commit-display-content top padding so the h2 matches .commit-list-title. */
-  margin-top: -0.35rem;
-}
-
 .commit-display-content {
+  /* The edit box grows outward by this much around the text. */
+  --commit-edit-inset: calc(0.35rem + 1px);
   position: relative;
-  box-sizing: border-box;
   min-width: 0;
-  /* 80 mono columns of text + horizontal padding/border. */
-  max-width: min(100%, calc(80ch + 0.7rem + 2px));
-  padding: 0.35rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
+  width: fit-content;
+  max-width: 100%;
 }
 
 .commit-display-body .commit-display-content {
@@ -863,85 +856,42 @@ pre,
 
 .commit-display h2 {
   margin: 0;
+  font-family: var(--mono);
   font-size: 1.05rem;
   letter-spacing: -0.01em;
-  overflow-wrap: anywhere;
-}
-
-/* Out-of-flow chip: bottom-right inset, sharing the parent right/bottom borders. */
-.commit-edit-chip {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  z-index: 50;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  height: 1.15rem;
-  margin: 0;
-  padding: 0 0.35rem;
-  border: 1px solid var(--comment-border);
-  /* Inner corner rounded; shared outer corner matches the parent box. */
-  border-radius: var(--radius) 0 var(--radius) 0;
-  background: var(--edit-mark-bg);
-  color: var(--edit-mark);
-  font-family: var(--mono);
-  font-size: 0.68rem;
-  font-weight: 600;
-  line-height: 1;
+  max-width: 80ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  pointer-events: none;
-  opacity: 0;
 }
 
-.commit-edit-chip::after {
-  content: 'Click to edit';
-}
-
-.commit-edit-chip.is-edited {
-  opacity: 1;
-}
-
-.commit-edit-chip.is-edited::after {
-  content: 'Edited';
-}
-
-.commit-display:hover:not(.is-editing):not(:has(.commit-body-toggle:hover)) .commit-edit-chip {
-  opacity: 1;
-}
-
-.commit-display:hover:not(.is-editing):not(:has(.commit-body-toggle:hover)) .commit-edit-chip::after {
-  content: 'Click to edit';
-}
-
-.commit-display:hover:not(.is-editing):not(:has(.commit-body-toggle:hover)) .commit-display-content {
-  border-color: var(--comment-border);
-  background: transparent;
-}
-
-.commit-display-content.is-edited {
-  border-color: var(--comment-border);
-  background: transparent;
+.commit-display .commit-body-wrap,
+.commit-display .commit-body-empty,
+.commit-display .commit-body {
+  max-width: 80ch;
 }
 
 .commit-display-content.is-editing {
-  border-color: var(--comment-border);
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-  background: transparent;
   cursor: text;
+}
+
+.commit-display-content.is-editing::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--commit-edit-inset));
+  border: 1px solid var(--comment-border);
+  border-radius: var(--radius) var(--radius) 0 0;
+  pointer-events: none;
 }
 
 .commit-display-content.is-editing h2,
 .commit-display-content.is-editing .commit-body {
+  width: 80ch;
+  max-width: 100%;
   outline: none;
+  overflow: visible;
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.commit-display-content.is-editing h2 {
-  /* Keep subject single-line visually while editable. */
-  white-space: pre-wrap;
 }
 
 /* Active edit/compose panes sit above idle outlines (and each other by DOM order). */
@@ -956,12 +906,6 @@ pre,
   z-index: 100;
 }
 
-/* Idle edited/hover: local only — do not lift the whole message block above siblings. */
-.commit-display:has(.commit-edit-chip.is-edited),
-.commit-display:hover:not(.is-editing):not(:has(.commit-body-toggle:hover)) {
-  z-index: 2;
-}
-
 .commit-display.is-editing {
   z-index: 100;
 }
@@ -973,14 +917,13 @@ pre,
 
 .commit-edit-toolbar {
   position: absolute;
-  left: 0;
-  top: 100%;
+  left: calc(-1 * var(--commit-edit-inset));
+  top: calc(100% + var(--commit-edit-inset));
   z-index: 100;
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  width: 100%;
-  max-width: min(100%, calc(80ch + 0.7rem + 2px));
+  width: calc(100% + 2 * var(--commit-edit-inset));
   margin: 0;
   padding: 0.45rem 0.55rem;
   background: var(--surface);
@@ -1008,8 +951,6 @@ pre,
 
 .commit-title-block .meta {
   margin: 0.15rem 0 0;
-  /* Line up with the subject text, which sits inside .commit-display-content padding + border. */
-  padding-left: calc(0.35rem + 1px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1091,13 +1032,13 @@ pre,
   display: grid;
   /* The description gets its full 80 columns first. The comment takes the rest. */
   grid-template-columns:
-    min(calc(80ch + 0.7rem + 2px), calc(100% - 14rem - 1.25rem))
+    min(80ch, calc(100% - 14rem - 1.25rem))
     minmax(14rem, 36rem);
 }
 
 .commit-message-prose {
   min-width: 0;
-  max-width: min(100%, calc(80ch + 0.7rem + 2px));
+  max-width: min(100%, 80ch);
   justify-self: start;
 }
 

@@ -440,19 +440,13 @@ function EditableCommitText({
         }
       >
         <div className={contentClass}>
-          {!editing ? (
-            <span
-              className={`commit-edit-chip${isEdited ? ' is-edited' : ''}`}
-              title={isEdited ? `Original: ${original || '(empty)'}` : undefined}
-              aria-hidden={isEdited ? undefined : true}
-            />
-          ) : null}
           {kind === 'subject' ? (
             <h2
               ref={editorRef as RefObject<HTMLHeadingElement | null>}
               contentEditable={editing}
               suppressContentEditableWarning
               spellCheck={editing}
+              title={editing ? undefined : display}
               aria-label="Commit subject"
               aria-multiline={false}
               role={editing ? 'textbox' : undefined}
@@ -481,28 +475,28 @@ function EditableCommitText({
           ) : (
             <p className="muted commit-body-empty">No message body</p>
           )}
+          {editing ? (
+            <div className="commit-edit-toolbar">
+              <DraftActions
+                busy={busy}
+                saveDisabled={kind === 'subject' && !draft.trim()}
+                onSave={() => void save()}
+                onCancel={cancel}
+                onReset={
+                  isEdited
+                    ? () => {
+                        void onReset().then(() => {
+                          setEditing(false)
+                          setDraft(original)
+                        })
+                      }
+                    : undefined
+                }
+              />
+            </div>
+          ) : null}
         </div>
       </div>
-      {editing ? (
-        <div className="commit-edit-toolbar">
-          <DraftActions
-            busy={busy}
-            saveDisabled={kind === 'subject' && !draft.trim()}
-            onSave={() => void save()}
-            onCancel={cancel}
-            onReset={
-              isEdited
-                ? () => {
-                    void onReset().then(() => {
-                      setEditing(false)
-                      setDraft(original)
-                    })
-                  }
-                : undefined
-            }
-          />
-        </div>
-      ) : null}
     </div>
   )
 }
