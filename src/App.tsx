@@ -1211,7 +1211,7 @@ export default function App() {
                     Commits
                   </h2>
                   {commits.length === 0 ? (
-                    <p className="empty">No commits ahead of the base branch.</p>
+                    <p className="empty-state">No matching commits</p>
                   ) : (
                     <>
                       <div
@@ -1231,7 +1231,7 @@ export default function App() {
                         </span>
                       </div>
                       {visibleCommits.length === 0 ? (
-                        <p className="empty">No commits to show.</p>
+                        <p className="empty-state">No matching commits</p>
                       ) : (
                         <div
                           className="commit-list-scroll"
@@ -1384,7 +1384,7 @@ export default function App() {
               />
             )
           ) : (
-            <p className="empty">Select a commit to review.</p>
+            <p className="empty-state">Select a commit to review</p>
           )}
         </main>
       </div>

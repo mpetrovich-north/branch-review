@@ -2851,6 +2851,24 @@ pre,
   padding: 1rem;
 }
 
+.empty-state {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.main-pane:has(> .empty-state) {
+  display: flex;
+  flex: 1 1 auto;
+  align-self: stretch;
+  padding: 0;
+}
+
 .error {
   color: var(--danger);
 }
