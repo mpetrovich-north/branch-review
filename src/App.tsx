@@ -1058,20 +1058,6 @@ export default function App() {
                 <p className="empty">Loading repository…</p>
               ) : !ready ? null : (
                 <>
-                  <div className="commit-list-branch">
-                    <h2 className="commit-list-branch-name" title={reviewDraft}>
-                      {reviewDraft}
-                    </h2>
-                    <div className="commit-list-branch-meta">
-                      <p
-                        className="commit-list-branch-vs"
-                        title={`vs. ${baseDraft.trim()}`}
-                      >
-                        vs. {baseDraft.trim()}
-                      </p>
-                      {branchStats ? <DiffStat {...branchStats} /> : null}
-                    </div>
-                  </div>
                   {commits.length === 0 ? (
                     <p className="empty">No commits ahead of the base branch.</p>
                   ) : (
@@ -1079,9 +1065,6 @@ export default function App() {
                       <div
                         className={`commit-list-count${commitsScrolled ? ' is-scrolled' : ''}`}
                       >
-                        <span>
-                          {commits.length} {commits.length === 1 ? 'commit' : 'commits'}
-                        </span>
                         <span className="commit-list-filters">
                           <label
                             className="commit-filter-toggle"
@@ -1106,6 +1089,12 @@ export default function App() {
                             <CheckboxIcon checked={showMerges} />
                             Merges
                           </label>
+                        </span>
+                        <span className="commit-list-totals">
+                          <span>
+                            {commits.length} {commits.length === 1 ? 'commit' : 'commits'}
+                          </span>
+                          {branchStats ? <DiffStat {...branchStats} /> : null}
                         </span>
                       </div>
                       {visibleCommits.length === 0 ? (
