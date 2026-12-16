@@ -4,7 +4,6 @@ import type {
   CommitSummary,
   DiffFile,
   DiffStrategy,
-  DiffStatCounts,
   DriversReport,
   MetaResponse,
   RepoInfo,
@@ -214,7 +213,6 @@ export async function fetchCommits() {
     baseBranch: string
     reviewBranch: string
     commits: CommitSummary[]
-    stats: DiffStatCounts
   }>('/api/commits')
   activeReview = { reviewBranch: result.reviewBranch, baseBranch: result.baseBranch }
   return result

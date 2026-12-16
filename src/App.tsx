@@ -33,7 +33,6 @@ import type {
   Comment,
   CommitSummary,
   DiffFile,
-  DiffStatCounts,
   DriversReport,
   DriverStatus,
   MessageEdit,
@@ -242,8 +241,8 @@ function formatCommitCount(count: number): string {
 }
 
 const COMMIT_TOTAL_TITLES: Record<CommitFilter, string> = {
-  all: 'Total changes in all commits',
-  unreviewed: 'Total changes in unreviewed commits',
+  all: 'Sum of the changes in all commits',
+  unreviewed: 'Sum of the changes in unreviewed commits',
 }
 
 export default function App() {
@@ -253,7 +252,6 @@ export default function App() {
   const [baseDraft, setBaseDraft] = useState('main')
   const [reviewDraft, setReviewDraft] = useState('')
   const [commits, setCommits] = useState<CommitSummary[]>([])
-  const [branchStats, setBranchStats] = useState<DiffStatCounts | null>(null)
   const [selectedSha, setSelectedSha] = useState<string | null>(null)
   const [files, setFiles] = useState<DiffFile[]>([])
   const [comments, setComments] = useState<Comment[]>([])
@@ -290,7 +288,6 @@ export default function App() {
   const loadReviewData = useCallback(async () => {
     const [commitRes, commentRes] = await Promise.all([fetchCommits(), fetchComments()])
     setCommits(commitRes.commits)
-    setBranchStats(commitRes.stats)
     setComments(commentRes.comments)
     setMessageEdits(commentRes.messageEdits ?? {})
     setReviewedShas(commentRes.reviewedShas ?? [])
@@ -345,7 +342,6 @@ export default function App() {
       baseLockedRef.current = false
       setError(null)
       setCommits([])
-      setBranchStats(null)
       setFiles([])
       setComments([])
       setMessageEdits({})
@@ -619,10 +615,7 @@ export default function App() {
     [commits, commitFilter, reviewedSet],
   )
 
-  const commitTotal = useMemo(
-    () => (commitFilter === 'all' ? branchStats : sumCommitStats(visibleCommits)),
-    [branchStats, commitFilter, visibleCommits],
-  )
+  const commitTotal = useMemo(() => sumCommitStats(visibleCommits), [visibleCommits])
 
   const commitFilterOptions = useMemo(
     () => buildCommitFilterOptions(commits.length, countUnreviewed(commits, reviewedSet)),
@@ -704,7 +697,6 @@ export default function App() {
     fetchCommits()
       .then((commitRes) => {
         setCommits(commitRes.commits)
-        setBranchStats(commitRes.stats)
       })
       .catch(() => {
         /* keep last commit list */
@@ -1162,14 +1154,12 @@ export default function App() {
                           label="Commit filter"
                           onChange={changeCommitFilter}
                         />
-                        {commitTotal ? (
-                          <span
-                            className="commit-list-total"
-                            title={COMMIT_TOTAL_TITLES[commitFilter]}
-                          >
-                            <DiffStat {...commitTotal} />
-                          </span>
-                        ) : null}
+                        <span
+                          className="commit-list-total"
+                          title={COMMIT_TOTAL_TITLES[commitFilter]}
+                        >
+                          <DiffStat {...commitTotal} />
+                        </span>
                       </div>
                       {visibleCommits.length === 0 ? (
                         <p className="empty">No commits to show.</p>

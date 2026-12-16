@@ -413,18 +413,6 @@ export async function getCommitFileSource(
   }
 }
 
-/** Net line adds/removes for review tip vs base (three-dot range). */
-export async function getRangeDiffStat(
-  repoPath: string,
-  baseBranch: string,
-  reviewBranch: string,
-): Promise<DiffStatCounts> {
-  const baseSha = await resolveCommitish(repoPath, baseBranch)
-  const reviewSha = await resolveCommitish(repoPath, reviewBranch)
-  const stdout = await git(repoPath, ['diff', '--numstat', `${baseSha}...${reviewSha}`])
-  return parseNumstatLines(stdout.split('\n'))
-}
-
 export function parseUnifiedDiff(diffText: string): DiffFile[] {
   const files: DiffFile[] = []
   const chunks = diffText.split(/^diff --git /m).filter(Boolean)

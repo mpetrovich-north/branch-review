@@ -83,47 +83,47 @@ describe('sumCommitStats', () => {
 
   const cases: {
     title: string
-    filter: CommitFilter
     reviewed: string[]
-    expected: { added: number; removed: number }
+    expectedAll: { added: number; removed: number }
+    expectedUnreviewed: { added: number; removed: number }
   }[] = [
     {
-      title: 'when the filter is all then the total covers every commit',
-      filter: 'all',
-      reviewed: ['a'],
-      expected: { added: 15, removed: 9 },
-    },
-    {
-      title: 'when the filter is unreviewed and one commit is reviewed then the total leaves it out',
-      filter: 'unreviewed',
-      reviewed: ['a'],
-      expected: { added: 5, removed: 7 },
-    },
-    {
-      title: 'when the filter is unreviewed and no commit is reviewed then the total matches all',
-      filter: 'unreviewed',
+      title: 'when no commit is reviewed then the unreviewed total equals the all total',
       reviewed: [],
-      expected: { added: 15, removed: 9 },
+      expectedAll: { added: 15, removed: 9 },
+      expectedUnreviewed: { added: 15, removed: 9 },
     },
     {
-      title: 'when the filter is unreviewed and every commit is reviewed then the total is zero',
-      filter: 'unreviewed',
+      title: 'when one commit is reviewed then the unreviewed total drops by that commit and the all total stays',
+      reviewed: ['a'],
+      expectedAll: { added: 15, removed: 9 },
+      expectedUnreviewed: { added: 5, removed: 7 },
+    },
+    {
+      title: 'when only the merge commit is reviewed then both totals stay equal',
+      reviewed: ['m'],
+      expectedAll: { added: 15, removed: 9 },
+      expectedUnreviewed: { added: 15, removed: 9 },
+    },
+    {
+      title: 'when every commit is reviewed then the unreviewed total is zero and the all total stays',
       reviewed: ['a', 'm', 'c'],
-      expected: { added: 0, removed: 0 },
-    },
-    {
-      title: 'when the only unreviewed commit is a merge commit with no stats then the total is zero',
-      filter: 'unreviewed',
-      reviewed: ['a', 'c'],
-      expected: { added: 0, removed: 0 },
+      expectedAll: { added: 15, removed: 9 },
+      expectedUnreviewed: { added: 0, removed: 0 },
     },
   ]
 
-  for (const { title, filter, reviewed, expected } of cases) {
+  for (const { title, reviewed, expectedAll, expectedUnreviewed } of cases) {
     it(title, () => {
-      const shown = filterCommits(statCommits, filter, new Set(reviewed))
-      const total = sumCommitStats(shown)
-      assert.deepEqual(total, expected)
+      const reviewedShas = new Set(reviewed)
+      const allCommits = filterCommits(statCommits, 'all', reviewedShas)
+      const unreviewedCommits = filterCommits(statCommits, 'unreviewed', reviewedShas)
+
+      const allTotal = sumCommitStats(allCommits)
+      const unreviewedTotal = sumCommitStats(unreviewedCommits)
+
+      assert.deepEqual(allTotal, expectedAll)
+      assert.deepEqual(unreviewedTotal, expectedUnreviewed)
     })
   }
 
