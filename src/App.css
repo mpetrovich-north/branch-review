@@ -675,9 +675,9 @@ pre,
   background: transparent;
   padding: 0.55rem 0.85rem;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) 2.75rem;
   grid-template-rows: auto auto;
-  gap: 0.1rem 0.5rem;
+  gap: 0.5rem 0.5rem;
   cursor: pointer;
   color: color-mix(in srgb, var(--text) 72%, var(--muted));
 }
@@ -717,6 +717,7 @@ pre,
 
 .commit-list .commit-select {
   grid-column: 1;
+  grid-row: 1;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -730,17 +731,14 @@ pre,
 }
 
 .commit-list .commit-row-aside {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: start;
-  /* Fixed size so a check or comment count appearing never moves the title. */
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  width: 2.75rem;
+  /* Children are fixed slots in the row grid, so a check or comment count appearing never moves the title or SHA. */
+  display: contents;
 }
 
 .commit-list .commit-reviewed {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
   /* One line of subject text tall, so the check centers on the first title line. */
   height: 1lh;
   font-size: 0.85rem;
@@ -765,8 +763,9 @@ pre,
 
 .commit-list .sha-row {
   grid-column: 1 / -1;
+  grid-row: 2;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
   min-width: 0;
@@ -784,6 +783,11 @@ pre,
 }
 
 .commit-list-comments {
+  /* Spans both rows and centers, so it sits midway between the check and the diff stat. */
+  grid-column: 2;
+  grid-row: 1 / -1;
+  align-self: center;
+  justify-self: end;
   display: inline-flex;
   align-items: center;
   gap: 0.2rem;
