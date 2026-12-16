@@ -19,7 +19,7 @@ export type HeadlessDriver = ApplyDriver
 /**
  * `edit` may change files but must not touch git history (used by the sparkle
  * and auto-apply). `ask` must stay read-only (used for questions). `history`
- * may also run git commands that rewrite history (used only by Apply review fixes).
+ * may also run git commands that rewrite history (used only by Apply comments).
  */
 export type ApplyMode = 'edit' | 'ask' | 'history'
 
@@ -50,7 +50,7 @@ export const DRIVER_COMMANDS: Record<HeadlessDriver, readonly string[]> = {
 }
 
 const RUN_TIMEOUT_MS = 600_000
-/** Apply review fixes may rebase many commits, so it gets more time. */
+/** Apply comments may rebase many commits, so it gets more time. */
 const HISTORY_TIMEOUT_MS = 1_800_000
 
 function timeoutFor(mode: ApplyMode): number {

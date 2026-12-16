@@ -19,7 +19,7 @@ import { CommentCount } from './CommentCount'
 import { CommitReview } from './CommitReview'
 import { CommitShaCopy } from './CommitShaCopy'
 import { DiffStat } from './DiffStat'
-import { CheckboxIcon, CheckIcon, InfoIcon } from './icons'
+import { CheckboxIcon, CheckIcon } from './icons'
 import type {
   ApplyDriver,
   Comment,
@@ -36,7 +36,7 @@ import { isInternalReviewBranch } from './internal-branches'
 import { parseViewUrl, replaceViewUrl } from './viewUrl'
 import './App.css'
 
-/** One line under the "Apply with" picker, or null when nothing needs fixing. */
+/** One line under the agent picker, or null when nothing needs fixing. */
 function applyDriverHint(status: DriverStatus | undefined): string | null {
   if (!status) {
     return null
@@ -905,64 +905,52 @@ export default function App() {
           </select>
         </div>
       </div>
-      <label className="commit-filter-toggle auto-apply-toggle">
-        <input
-          type="checkbox"
-          className="visually-hidden"
-          checked={autoApplyEnabled}
-          disabled={!ready}
-          onChange={(e) => void toggleAutoApply(e.target.checked)}
-        />
-        <CheckboxIcon checked={autoApplyEnabled} />
-        Auto Apply Changes
-        <span
-          className="auto-apply-info"
-          role="img"
-          aria-label="What Auto Apply Changes does"
-          title="Adds commits with the requested changes or comment replies for questions."
-          onClick={(event) => {
-            event.preventDefault()
-            event.stopPropagation()
-          }}
-          onMouseDown={(event) => {
-            event.preventDefault()
-            event.stopPropagation()
-          }}
-        >
-          <InfoIcon className="auto-apply-info-icon" />
-        </span>
-      </label>
       <div className="field">
-        <label htmlFor="apply-driver">Apply with</label>
-        <select
-          id="apply-driver"
-          value={chosenDriver}
-          disabled={!ready || savingConfig}
-          onChange={(e) => void changeApplyDriver(e.target.value as ApplyDriver)}
-        >
-          {(['cursor', 'claude'] as const).map((driver) => {
-            const status = applyDrivers?.drivers.find((entry) => entry.driver === driver)
-            const label = status?.label ?? (driver === 'cursor' ? 'Cursor Agent' : 'Claude Code')
-            return (
-              <option key={driver} value={driver}>
-                {status && !status.installed ? `${label} (not installed)` : label}
-              </option>
-            )
-          })}
-        </select>
+        <div className="auto-apply-row">
+          <label className="commit-filter-toggle auto-apply-toggle">
+            <input
+              type="checkbox"
+              className="visually-hidden"
+              checked={autoApplyEnabled}
+              disabled={!ready}
+              onChange={(e) => void toggleAutoApply(e.target.checked)}
+            />
+            <CheckboxIcon checked={autoApplyEnabled} />
+            Auto apply comments with
+          </label>
+          <select
+            id="apply-driver"
+            aria-label="Auto apply agent"
+            value={chosenDriver}
+            disabled={!ready || savingConfig}
+            onChange={(e) => void changeApplyDriver(e.target.value as ApplyDriver)}
+          >
+            {(['cursor', 'claude'] as const).map((driver) => {
+              const status = applyDrivers?.drivers.find((entry) => entry.driver === driver)
+              const label = status?.label ?? (driver === 'cursor' ? 'Cursor Agent' : 'Claude Code')
+              return (
+                <option key={driver} value={driver}>
+                  {status && !status.installed ? `${label} (not installed)` : label}
+                </option>
+              )
+            })}
+          </select>
+        </div>
         {driverHint ? <p className="apply-driver-hint">{driverHint}</p> : null}
       </div>
-      <button
-        type="button"
-        className="btn ghost apply-review-fixes-button"
-        title={
-          'Give every open comment to the apply agent (it may split, combine or reorder commits), fold each "fix(review):" commit into its target commit, apply edited commit subjects and bodies, and rewrite the review branch.'
-        }
-        disabled={!ready || applyingReviewFixes}
-        onClick={() => void runApplyReviewFixes()}
-      >
-        {applyingReviewFixes ? 'Applying…' : 'Apply review fixes'}
-      </button>
+      {autoApplyEnabled ? null : (
+        <button
+          type="button"
+          className="btn ghost apply-review-fixes-button"
+          title={
+            'Give every open comment to the apply agent (it may split, combine or reorder commits), fold each "fix(review):" commit into its target commit, apply edited commit subjects and bodies, and rewrite the review branch.'
+          }
+          disabled={!ready || applyingReviewFixes}
+          onClick={() => void runApplyReviewFixes()}
+        >
+          {applyingReviewFixes ? 'Applying…' : 'Apply comments'}
+        </button>
+      )}
       {savingConfig ? <span className="muted updating-label">Updating…</span> : null}
     </div>
   )

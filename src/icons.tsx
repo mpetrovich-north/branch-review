@@ -437,22 +437,6 @@ export function SpinnerIcon(props: IconProps) {
   )
 }
 
-export function InfoIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.25" />
-      <circle cx="8" cy="5.35" r="0.7" fill="currentColor" />
-      <path
-        d="M8 7.25v4"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.25"
-        strokeLinecap="round"
-      />
-    </Svg>
-  )
-}
-
 /** Undo: from bottom-left → right → up → arrowhead pointing left. */
 export function UndoIcon(props: IconProps) {
   return (

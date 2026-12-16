@@ -2,9 +2,9 @@
 
 Auto-apply lets branch-review change your code for you. You click the sparkle on a comment. An agent reads the comment, edits the code, and the comment resolves.
 
-Two agents can do this work. You choose one in the sidebar, under **Apply with**.
+Two agents can do this work. You choose one in the sidebar, next to **Auto apply comments with**.
 
-| Apply with | Who runs the agent | Best for |
+| Agent | Who runs the agent | Best for |
 | --- | --- | --- |
 | Cursor Agent | The branch-review server runs `cursor-agent` | Cursor users who want it hands-off |
 | Claude Code | The branch-review server runs `claude -p` | Claude users who want it hands-off |
@@ -28,7 +28,7 @@ Run `npm link` once inside the branch-review checkout so `branch-review` is on y
    | Cursor | `curl https://cursor.com/install -fsS \| bash` | `agent login` |
    | Claude | `npm install -g @anthropic-ai/claude-code` | `claude` (follow the prompt) |
 
-Then start the app, open the repo, and pick an agent under **Apply with**. If you pick nothing, the app picks the first agent that is ready.
+Then start the app, open the repo, and pick an agent next to **Auto apply comments with**. If you pick nothing, the app picks the first agent that is ready.
 
 ## How the CLI agents work
 
@@ -51,11 +51,13 @@ If the agent fails, the server takes the comment back (it is no longer sent) and
 
 ## Who may rewrite history
 
-Only **Apply review fixes** may rewrite history. It is gated by a confirmation dialog.
+Only **Apply comments** may rewrite history. It is gated by a confirmation dialog.
 
-The sparkle and auto-apply only add new commits. If an agent changes history in the sparkle flow, the server discards the change and shows the reason on the comment. If a comment needs a history rewrite (split, combine, reorder), the agent says so, and the comment waits for **Apply review fixes**.
+The sparkle and auto-apply only add new commits. If an agent changes history in the sparkle flow, the server discards the change and shows the reason on the comment. If a comment needs a history rewrite (split, combine, reorder), the agent says so, and the comment waits for **Apply comments**.
 
-## The "Apply review fixes" button
+## The "Apply comments" button
+
+The button shows only when **Auto apply comments with** is off.
 
 One click applies all feedback on the review branch. You can leave any comment at the commit level, for example "split this into one commit per route" or "combine this with the next commit". Any instruction you could give an agent in chat works.
 
@@ -69,9 +71,9 @@ Comments, reviewed marks and message edits follow their commits. A commit with t
 
 A question gets an agent reply and resolves, with no change to the branch. The server trusts the agent to report conflicts. It checks the git state, not whether a split matches what you meant, so review the result and use the backup ref if you disagree.
 
-Apply review fixes needs Cursor Agent or Claude Code. With Claude Code, the server allows file edits and `git` commands only.
+Apply comments needs Cursor Agent or Claude Code. With Claude Code, the server allows file edits and `git` commands only.
 
-## The "Auto Apply Changes" checkbox
+## The "Auto apply comments with" checkbox
 
 The checkbox does not turn the feature on. Any comment you send with the sparkle is applied. The checkbox controls one thing only: whether a comment is sent **by itself** a few seconds after you write it.
 
@@ -79,7 +81,7 @@ When the checkbox is on, a new comment shows a countdown. You can pause it, send
 
 ## MCP tools
 
-The bundled MCP server is still available for agents that want to read and resolve comments. It is no longer an **Apply with** choice. See [MCP.md](MCP.md).
+The bundled MCP server is still available for agents that want to read and resolve comments. It is no longer an agent choice. See [MCP.md](MCP.md).
 
 ## What `init` writes
 
@@ -122,8 +124,8 @@ An auto-apply agent can run code in the worktree. Send only comments you wrote.
 | Run `branch-review doctor` and the agent shows "not found" | The CLI is not on `PATH`. The server also looks in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. |
 | Comment returns with "not signed in" | Run `agent login` (Cursor) or `claude` (Claude), then send the comment again. |
 | Comment returns with "timed out" | The agent ran for more than 10 minutes. Split the comment into smaller ones. |
-| Comment says it needs a history rewrite | The sparkle only adds commits. Use **Apply review fixes** for splits, combines and reorders. |
-| Apply review fixes says comments conflict | Read the reply on each listed comment. Change or remove one of them, then apply again. |
-| Apply review fixes fails with a rebase conflict on a rename | Fixed in current branch-review: a fix that updates later call sites is split by path before fold. Update branch-review and click **Apply review fixes** again. |
+| Comment says it needs a history rewrite | The sparkle only adds commits. Use **Apply comments** for splits, combines and reorders. |
+| Apply comments says comments conflict | Read the reply on each listed comment. Change or remove one of them, then apply again. |
+| Apply comments fails with a rebase conflict on a rename | Fixed in current branch-review: a fix that updates later call sites is split by path before fold. Update branch-review and click **Apply comments** again. |
 | Cherry-pick conflict | The review branch moved. The cherry-pick is aborted and the comment returns with the reason. Send it again. |
 | `403` in the browser console | You opened the UI from a non-loopback host. Use `http://localhost:8787`. |

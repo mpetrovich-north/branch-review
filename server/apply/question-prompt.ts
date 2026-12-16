@@ -67,7 +67,7 @@ export function latestReviewerInstruction(comment: Comment): string {
 /**
  * The sparkle and auto-apply only add commits. When a comment needs a history
  * rewrite (split, combine, reorder), the agent replies with this marker and the
- * comment waits for Apply review fixes.
+ * comment waits for Apply comments.
  */
 export const HISTORY_REWRITE_MARKER = 'HISTORY_REWRITE_NEEDED'
 

@@ -244,13 +244,13 @@ export async function cherryPickOntoReviewBranch(
   const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd })
   return stdout.trim()
 }
-/** Path of the scratch worktree where Apply review fixes may rewrite history. */
+/** Path of the scratch worktree where Apply comments may rewrite history. */
 export function planWorktreePath(repoPath: string): string {
   return path.join(repoPath, '.branch-review', 'worktrees', PLAN_WORKTREE_DIR)
 }
 
 /**
- * Gives Apply review fixes a clean scratch worktree on `branch-review/plan`, reset to
+ * Gives Apply comments a clean scratch worktree on `branch-review/plan`, reset to
  * the tip of `reviewBranch`. The agent may rewrite history here. The review branch
  * does not move until the server checks the result and publishes it.
  */

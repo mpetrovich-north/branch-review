@@ -1,4 +1,4 @@
-// Stand-in for the agent that Apply review fixes runs. It is driven by FAKE_SCENARIO
+// Stand-in for the agent that Apply comments runs. It is driven by FAKE_SCENARIO
 // so tests never depend on a real agent CLI. It runs inside the scratch worktree.
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'

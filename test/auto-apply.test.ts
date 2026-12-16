@@ -218,7 +218,7 @@ describe('tickRepo', () => {
     }
   })
 
-  test('when the agent says the comment needs a history rewrite then the comment waits for Apply review fixes', async () => {
+  test('when the agent says the comment needs a history rewrite then the comment waits for Apply comments', async () => {
     const fixture = await createFixtureRepo()
     const bin = await createFakeBin({ 'cursor-agent': 'echo HISTORY_REWRITE_NEEDED' })
     try {
@@ -236,7 +236,7 @@ describe('tickRepo', () => {
       assert.equal(tipAfter, fixture.reviewSha)
       assert.equal(comment.resolved, undefined)
       assert.equal(comment.dispatched, undefined)
-      assert.match(comment.applyError ?? '', /Apply review fixes/)
+      assert.match(comment.applyError ?? '', /Apply comments/)
     } finally {
       await bin.cleanup()
       await fixture.cleanup()

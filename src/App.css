@@ -628,17 +628,17 @@ pre,
   translate: 0 -1px;
 }
 
-.commit-filter-toggle:hover svg:not(.auto-apply-info-icon),
-.commit-filter-toggle:has(input:focus-visible) svg:not(.auto-apply-info-icon) {
+.commit-filter-toggle:hover svg,
+.commit-filter-toggle:has(input:focus-visible) svg {
   color: var(--text);
 }
 
-.commit-filter-toggle:has(input:checked) svg:not(.auto-apply-info-icon) {
+.commit-filter-toggle:has(input:checked) svg {
   color: var(--control);
 }
 
-.commit-filter-toggle:has(input:checked):hover svg:not(.auto-apply-info-icon),
-.commit-filter-toggle:has(input:checked):has(input:focus-visible) svg:not(.auto-apply-info-icon) {
+.commit-filter-toggle:has(input:checked):hover svg,
+.commit-filter-toggle:has(input:checked):has(input:focus-visible) svg {
   color: var(--control-hover);
 }
 
@@ -2683,29 +2683,16 @@ pre,
   opacity: 1;
 }
 
-.auto-apply-toggle {
-  margin-top: 0.35rem;
-}
-
-.auto-apply-info {
-  display: inline-flex;
+.auto-apply-row {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  margin-left: 0.12rem;
-  color: color-mix(in srgb, var(--muted) 78%, transparent);
-  cursor: help;
-  line-height: 0;
+  gap: 0.4rem;
+  min-width: 0;
 }
 
-.auto-apply-info:hover {
-  color: var(--muted);
-}
-
-.auto-apply-info-icon {
-  display: block;
-  width: 12px;
-  height: 12px;
-  color: inherit;
+.auto-apply-toggle {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .apply-driver-hint {

@@ -242,7 +242,7 @@ async function runOneApply(
       if (agentOutput.includes(HISTORY_REWRITE_MARKER)) {
         throw new AdditiveOnlyError(
           'This comment needs a history rewrite (split, combine or reorder commits). ' +
-            'The sparkle and auto-apply only add new commits. Use "Apply review fixes" for this comment.',
+            'The sparkle and auto-apply only add new commits. Use "Apply comments" for this comment.',
         )
       }
     }
@@ -250,7 +250,7 @@ async function runOneApply(
     if (endSha !== startSha) {
       throw new AdditiveOnlyError(
         'The agent changed git history. The sparkle and auto-apply only add new commits, so the change was discarded. ' +
-          'Use "Apply review fixes" for comments that need a history rewrite.',
+          'Use "Apply comments" for comments that need a history rewrite.',
       )
     }
     const worktreeCommitSha = await commitStaged(worktree, comment)
@@ -363,7 +363,7 @@ const IDLE_WAIT_LIMIT_MS = 15 * 60 * 1_000
 
 /**
  * Runs `work` while no auto-apply tick runs for this repo, and blocks new ticks.
- * Apply review fixes uses it so two agents never edit the same branch at once.
+ * Apply comments uses it so two agents never edit the same branch at once.
  */
 export async function withRepoApplyLock<T>(repoPath: string, work: () => Promise<T>): Promise<T> {
   const startedAt = Date.now()
