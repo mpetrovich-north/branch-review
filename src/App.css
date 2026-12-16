@@ -901,9 +901,9 @@ pre,
   color: var(--edit-mark);
 }
 
-.commit-display:hover .commit-edit-pencil:not(:disabled),
-.commit-edit-pencil:hover:not(:disabled),
-.commit-edit-pencil:focus-visible {
+.commit-display:hover .commit-edit-pencil:not(.is-edited):not(:disabled),
+.commit-edit-pencil:hover:not(.is-edited):not(:disabled),
+.commit-edit-pencil:focus-visible:not(.is-edited) {
   color: var(--accent);
 }
 
