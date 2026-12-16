@@ -57,7 +57,9 @@ import {
   type FileListView,
   type FileTreeNode,
 } from './fileTree'
-import { groupFilesByType, type FileTypeGroup } from './fileTypes'
+import { groupFilesByLayer } from './fileLayers'
+import { classifyFile, groupFilesByType } from './fileTypes'
+import { useLayerConfig } from './useLayerConfig'
 import {
   AgentIcon,
   ClockIcon,
@@ -1423,6 +1425,7 @@ function FileTree({
 
 function FileTypeList({
   groups,
+  tagTests = false,
   activePath,
   commentCounts,
   overflowHoverPath,
@@ -1430,7 +1433,8 @@ function FileTypeList({
   onNameHover,
   onNameLeave,
 }: {
-  groups: FileTypeGroup[]
+  groups: { label: string; files: DiffFile[] }[]
+  tagTests?: boolean
   activePath: string | undefined
   commentCounts: Map<string, number>
   overflowHoverPath: string | null
@@ -1446,7 +1450,7 @@ function FileTypeList({
   return (
     <div className="file-type-list">
       {groups.map((group) => (
-        <section key={group.type} aria-label={group.label}>
+        <section key={group.label} aria-label={group.label}>
           <h4 className="file-type-heading">
             {group.label}
             <span className="file-type-count">{group.files.length}</span>
@@ -1474,6 +1478,9 @@ function FileTypeList({
                     </span>
                     <FileIcon className="file-tree-icon" />
                     <span className="file-tree-name">{name}</span>
+                    {tagTests && classifyFile(file.path) === 'tests' ? (
+                      <span className="file-test-tag">Tests</span>
+                    ) : null}
                     <CommentCount count={count} />
                   </button>
                 </li>
@@ -1487,6 +1494,7 @@ function FileTypeList({
 }
 
 const FILE_LIST_VIEW_OPTIONS: { view: FileListView; label: string; title: string }[] = [
+  { view: 'layer', label: 'Layer', title: 'Group files by layer' },
   { view: 'type', label: 'Type', title: 'Group files by type' },
   { view: 'directory', label: 'Dir', title: 'Show files as a directory tree' },
 ]
@@ -2241,7 +2249,7 @@ function writeStoredFileListWidth(width: number): void {
 function readStoredFileListView(): FileListView {
   try {
     const raw = localStorage.getItem(FILE_LIST_VIEW_KEY)
-    return raw === 'type' ? 'type' : 'directory'
+    return raw === 'layer' || raw === 'type' ? raw : 'directory'
   } catch {
     return 'directory'
   }
@@ -2451,6 +2459,12 @@ export function CommitReview({
 
   const fileTree = useMemo(() => buildFileTree(files), [files])
   const fileTypeGroups = useMemo(() => groupFilesByType(files), [files])
+  const layerConfig = useLayerConfig(fileListView === 'layer')
+  const fileLayerSections = useMemo(() => {
+    const groups = groupFilesByLayer(files, layerConfig)
+    const sections = groups.map((group) => ({ label: group.name, files: group.files }))
+    return sections
+  }, [files, layerConfig])
 
   function handleNameHover(
     event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>,
@@ -3191,6 +3205,17 @@ export function CommitReview({
               >
                 {files.length === 0 ? (
                   <p className="empty">No files in this commit.</p>
+                ) : fileListView === 'layer' ? (
+                  <FileTypeList
+                    groups={fileLayerSections}
+                    tagTests
+                    activePath={activePath || undefined}
+                    commentCounts={commentCounts}
+                    overflowHoverPath={nameHover?.path ?? null}
+                    onSelectFile={selectFile}
+                    onNameHover={handleNameHover}
+                    onNameLeave={handleNameLeave}
+                  />
                 ) : fileListView === 'type' ? (
                   <FileTypeList
                     groups={fileTypeGroups}
