@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { computeScrollTop, findScrollAnchor, type SectionTop } from '../src/scrollAnchor.js'
+import {
+  computeCollapseScrollTop,
+  computeScrollTop,
+  findScrollAnchor,
+  type SectionTop,
+} from '../src/scrollAnchor.js'
 
 describe('findScrollAnchor', () => {
   const cases: {
@@ -137,4 +142,77 @@ describe('computeScrollTop', () => {
     assert.equal(secondOrderScrollTop, 3200)
     assert.equal(returnedScrollTop, startScrollTop)
   })
+})
+
+describe('computeCollapseScrollTop', () => {
+  const cases: {
+    title: string
+    scrollTop: number
+    beforeHeaderTop: number
+    afterHeaderTop: number
+    stickyTop: number
+    expected: number
+  }[] = [
+    {
+      title: 'when the first file collapses at the top of the page then the scroll position stays at zero',
+      scrollTop: 0,
+      beforeHeaderTop: 182,
+      afterHeaderTop: 182,
+      stickyTop: 169,
+      expected: 0,
+    },
+    {
+      title: 'when a mid-screen file collapses in place then the scroll position does not move',
+      scrollTop: 2883,
+      beforeHeaderTop: 401,
+      afterHeaderTop: 401,
+      stickyTop: 169,
+      expected: 2883,
+    },
+    {
+      title: 'when scrolled partway down the first file with a stuck header then the header stays at the sticky top',
+      scrollTop: 431,
+      beforeHeaderTop: 169,
+      afterHeaderTop: -249,
+      stickyTop: 169,
+      expected: 13,
+    },
+    {
+      title: 'when scrolled partway down a later file with a stuck header then the header stays at the sticky top',
+      scrollTop: 3533,
+      beforeHeaderTop: 169,
+      afterHeaderTop: -249,
+      stickyTop: 169,
+      expected: 3115,
+    },
+    {
+      title: 'when a sticky header was partially pushed above the sticky top then it lands cleanly at the sticky top',
+      scrollTop: 6000,
+      beforeHeaderTop: 150,
+      afterHeaderTop: -2700,
+      stickyTop: 169,
+      expected: 3131,
+    },
+    {
+      title: 'when the target scroll position would be negative then the scroll position clamps to zero',
+      scrollTop: 50,
+      beforeHeaderTop: 169,
+      afterHeaderTop: 50,
+      stickyTop: 169,
+      expected: 0,
+    },
+  ]
+
+  for (const { title, scrollTop, beforeHeaderTop, afterHeaderTop, stickyTop, expected } of cases) {
+    it(title, () => {
+      const nextScrollTop = computeCollapseScrollTop(
+        scrollTop,
+        beforeHeaderTop,
+        afterHeaderTop,
+        stickyTop,
+      )
+
+      assert.equal(nextScrollTop, expected)
+    })
+  }
 })

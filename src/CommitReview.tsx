@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   useEffect,
   useLayoutEffect,
@@ -59,6 +60,7 @@ import {
 import { groupFilesByLayer } from './fileLayers'
 import { orderFilesForView } from './fileOrder'
 import {
+  computeCollapseScrollTop,
   computeScrollTop,
   findScrollAnchor,
   type ScrollAnchor,
@@ -1701,8 +1703,8 @@ const FileDiffSection = memo(function FileDiffSection({
     return byIdx
   }, [lineComments, displayFile, file.path])
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null)
-  const fileSectionRef = useRef<HTMLElement | null>(null)
-  const pinScrollOnCollapseRef = useRef(false)
+  const fileHeaderRef = useRef<HTMLDivElement | null>(null)
+  const collapseHeaderTopRef = useRef<number | null>(null)
   const onExpandedChangeRef = useRef(onExpandedChange)
   onExpandedChangeRef.current = onExpandedChange
 
@@ -1727,16 +1729,44 @@ const FileDiffSection = memo(function FileDiffSection({
     scrollToCommentElement(focusId)
   }, [focusCommentRequest, file.path])
 
-  // Sticky file headers leave scroll mid-page after collapse (section top is
-  // above the viewport). Pin back to this file's header before paint.
+  // Keep this file's header at the same viewport position after collapse instead of jumping
+  // to the top or leaving the viewport mid-next-file when the sticky header was stuck.
   useLayoutEffect(() => {
-    if (expanded || !pinScrollOnCollapseRef.current) return
-    pinScrollOnCollapseRef.current = false
-    fileSectionRef.current?.scrollIntoView({ block: 'start' })
+    const beforeHeaderTop = collapseHeaderTopRef.current
+    if (expanded || beforeHeaderTop === null) return
+    collapseHeaderTopRef.current = null
+    const headerEl = fileHeaderRef.current
+    if (!headerEl) return
+
+    const diffFiles = headerEl.closest<HTMLElement>('.diff-files')
+    diffFiles?.style.setProperty('overflow-anchor', 'none')
+    const parsedStickyTop = Number.parseFloat(window.getComputedStyle(headerEl).top)
+    const stickyTop = Number.isFinite(parsedStickyTop) ? parsedStickyTop : 0
+    const scrollTop = window.scrollY
+    const afterHeaderTop = headerEl.getBoundingClientRect().top
+    const nextScrollTop = computeCollapseScrollTop(
+      scrollTop,
+      beforeHeaderTop,
+      afterHeaderTop,
+      stickyTop,
+    )
+    if (Math.abs(nextScrollTop - scrollTop) >= 0.5) {
+      window.scrollTo({ top: nextScrollTop, behavior: 'instant' })
+    }
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        diffFiles?.style.removeProperty('overflow-anchor')
+      })
+    })
   }, [expanded])
 
   function toggleFileExpanded() {
-    if (expanded) pinScrollOnCollapseRef.current = true
+    if (expanded) {
+      collapseHeaderTopRef.current =
+        fileHeaderRef.current?.getBoundingClientRect().top ?? null
+    } else {
+      collapseHeaderTopRef.current = null
+    }
     onExpandedChange(file.path, !expanded)
   }
 
@@ -1897,12 +1927,11 @@ const FileDiffSection = memo(function FileDiffSection({
 
   return (
     <section
-      ref={fileSectionRef}
       id={fileAnchorId(file.path)}
       className={`diff-file${expanded ? '' : ' is-collapsed'}`}
       data-file-path={file.path}
     >
-      <div className="diff-file-header">
+      <div ref={fileHeaderRef} className="diff-file-header">
         <div className="diff-file-title">
           <button
             type="button"
@@ -2272,7 +2301,7 @@ export function CommitReview({
   const [error, setError] = useState<string | null>(null)
   const scrollingToRef = useRef<string | null>(null)
   const commitReviewRef = useRef<HTMLDivElement>(null)
-  const commitPanelRef = useRef<HTMLElement>(null)
+  const commitHeaderRef = useRef<HTMLDivElement>(null)
   const fileListBodyRef = useRef<HTMLDivElement>(null)
   const [fileListScrolled, setFileListScrolled] = useState(false)
   const [nameHover, setNameHover] = useState<NameHover | null>(null)
@@ -2345,7 +2374,7 @@ export function CommitReview({
   // The DOM still holds the previous order during this render, so measure the file at the top of the viewport now.
   if (reorderRef.current.orderKey !== viewOrderKey) {
     const rendered = renderedViewRef.current
-    const headerBottom = commitPanelRef.current?.getBoundingClientRect().bottom ?? 0
+    const headerBottom = commitHeaderRef.current?.getBoundingClientRect().bottom ?? 0
     const sections = rendered.sha === commit.sha ? measureFileSections(rendered.paths) : []
     const anchor = findScrollAnchor(sections, headerBottom, SCROLL_SPY_SLOP)
     reorderRef.current = { orderKey: viewOrderKey, anchor }
@@ -2363,7 +2392,7 @@ export function CommitReview({
     const diffFiles = commitReviewRef.current?.querySelector<HTMLElement>('.diff-files')
     diffFiles?.style.setProperty('overflow-anchor', 'none')
     scrollingToRef.current = anchor.path
-    const headerBottom = commitPanelRef.current?.getBoundingClientRect().bottom ?? 0
+    const headerBottom = commitHeaderRef.current?.getBoundingClientRect().bottom ?? 0
     const scrollTop = window.scrollY
     const nextScrollTop = computeScrollTop(
       scrollTop,
@@ -2482,6 +2511,16 @@ export function CommitReview({
     const sections = groups.map((group) => ({ label: group.name, files: group.files }))
     return sections
   }, [files, layerConfig])
+  const diffFileGroups = useMemo(() => {
+    if (fileListView !== 'type' && fileListView !== 'layer') return null
+    const rawGroups = fileListView === 'layer' ? fileLayerSections : fileTypeGroups
+    const viewFileByPath = new Map(viewFiles.map((file) => [file.path, file]))
+    const groups = rawGroups.map((group) => ({
+      label: group.label,
+      files: group.files.map((file) => viewFileByPath.get(file.path) ?? file),
+    }))
+    return groups
+  }, [fileListView, fileLayerSections, fileTypeGroups, viewFiles])
 
   function handleNameHover(
     event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>,
@@ -2584,20 +2623,20 @@ export function CommitReview({
   }, [activeCommentId, orderedReviewComments])
 
   useLayoutEffect(() => {
-    const panel = commitPanelRef.current
+    const header = commitHeaderRef.current
     const root = commitReviewRef.current
-    if (!panel || !root) return
+    if (!header || !root) return
 
     const sync = () => {
       // offsetHeight rounds up, which leaves a gap that shows the diff behind it.
       root.style.setProperty(
         '--commit-header-sticky-height',
-        `${Math.floor(panel.getBoundingClientRect().height)}px`,
+        `${Math.floor(header.getBoundingClientRect().height)}px`,
       )
     }
     sync()
     const ro = new ResizeObserver(sync)
-    ro.observe(panel)
+    ro.observe(header)
     return () => ro.disconnect()
   }, [commit.sha])
 
@@ -2706,7 +2745,7 @@ export function CommitReview({
     const updateActiveFromScroll = () => {
       if (scrollingToRef.current) return
       const stickyBottom =
-        commitPanelRef.current?.getBoundingClientRect().bottom ?? 0
+        commitHeaderRef.current?.getBoundingClientRect().bottom ?? 0
       let current = orderedFiles[0]!.path
       for (const file of orderedFiles) {
         const el = document.getElementById(fileAnchorId(file.path))
@@ -3006,85 +3045,113 @@ export function CommitReview({
     }
   }
 
+  function renderFileDiffSection(file: DiffFile) {
+    const orderedIds = commentsByFile.get(file.path)
+    const fileIds = orderedIds?.length ? orderedIds : NO_COMMENT_IDS
+    const fileCommentGroup = fileCommentsByPath.get(file.path)
+    return (
+      <FileDiffSection
+        key={`${commit.sha}:${file.path}`}
+        file={file}
+        commitSha={commit.sha}
+        expanded={!collapsedPaths.has(file.path)}
+        lineComments={fileCommentGroup?.lineComments ?? NO_LINE_COMMENTS}
+        fileComments={fileCommentGroup?.fileComments ?? NO_FILE_COMMENTS}
+        draftLine={draftLine?.path === file.path ? draftLine : null}
+        draftFilePath={draftFilePath === file.path ? draftFilePath : null}
+        busy={busy}
+        {...fileHandlers}
+        autoApplyEnabled={autoApplyEnabled}
+        showWhitespace={showWhitespace}
+        diffStrategy={diffStrategies[diffStrategyKey(file.path)] ?? DEFAULT_DIFF_STRATEGY}
+        diffStrategyLoading={strategyLoadingKeys.has(diffStrategyKey(file.path))}
+        fileCommentIds={fileIds}
+        focusCommentId={activeCommentId}
+        focusCommentRequest={focusCommentRequest}
+        dispatchingCommentIds={dispatchingCommentIds}
+      />
+    )
+  }
+
   return (
     <div className="commit-review" ref={commitReviewRef}>
-      <section className="commit-message-panel" ref={commitPanelRef}>
-        <div className="commit-message-header">
-          <div className="commit-title-block">
-            <EditableCommitText
-              kind="subject"
-              original={commit.subject}
-              edited={messageEdit?.subject}
-              busy={busy}
-              editing={editingCommitText === 'subject'}
-              onBeginEdit={() => setEditingCommitText('subject')}
-              onEndEdit={() => endEditingCommitText('subject')}
-              onSave={(value) => saveMessageField('subject', value)}
-              onReset={() => resetMessageField('subject')}
-            />
-            <p className="meta commit-title-meta">
-              <CommitShaCopy sha={commit.sha} shortSha={commit.shortSha} />
-              <FileCount count={commit.fileCount} />
-              <DiffStat {...sumDiffStats(files)} />
-              <CommentCount count={commentCount} />
-            </p>
-          </div>
-          <div className="commit-toolbar">
-            <div className="commit-nav-group">
+      <div className="commit-message-header" ref={commitHeaderRef}>
+        <div className="commit-title-block">
+          <EditableCommitText
+            kind="subject"
+            original={commit.subject}
+            edited={messageEdit?.subject}
+            busy={busy}
+            editing={editingCommitText === 'subject'}
+            onBeginEdit={() => setEditingCommitText('subject')}
+            onEndEdit={() => endEditingCommitText('subject')}
+            onSave={(value) => saveMessageField('subject', value)}
+            onReset={() => resetMessageField('subject')}
+          />
+          <p className="meta commit-title-meta">
+            <CommitShaCopy sha={commit.sha} shortSha={commit.shortSha} />
+            <FileCount count={commit.fileCount} />
+            <DiffStat {...sumDiffStats(files)} />
+            <CommentCount count={commentCount} />
+          </p>
+        </div>
+        <div className="commit-toolbar">
+          <div className="commit-nav-group">
+            <button
+              type="button"
+              className="icon-button"
+              title="Comment on this commit"
+              aria-label="Comment on this commit"
+              onClick={() => {
+                setDraftCommit(true)
+                setDraftLine(null)
+                setDraftFilePath(null)
+              }}
+            >
+              <CommentBubbleIcon />
+            </button>
+            <button
+              type="button"
+              className={`reviewed-toggle${reviewed ? ' is-reviewed' : ''}`}
+              title={reviewed ? 'Mark as not reviewed' : 'Mark as reviewed'}
+              aria-label={reviewed ? 'Mark as not reviewed' : 'Mark as reviewed'}
+              aria-pressed={reviewed}
+              disabled={busy}
+              onClick={() => void toggleReviewed()}
+            >
+              <SealCheckIcon checked={reviewed} />
+              Reviewed
+            </button>
+            <div className="commit-nav">
               <button
                 type="button"
-                className="icon-button"
-                title="Comment on this commit"
-                aria-label="Comment on this commit"
-                onClick={() => {
-                  setDraftCommit(true)
-                  setDraftLine(null)
-                  setDraftFilePath(null)
-                }}
+                className="commit-view-button"
+                title="Previous commit"
+                aria-label="Previous commit"
+                disabled={!(nav.canPrev ?? nav.index > 0)}
+                onClick={nav.onPrev}
               >
-                <CommentBubbleIcon />
+                <CaretLeftIcon />
               </button>
+              <span className="commit-nav-index">
+                {nav.index + 1} / {nav.total}
+              </span>
               <button
                 type="button"
-                className={`reviewed-toggle${reviewed ? ' is-reviewed' : ''}`}
-                title={reviewed ? 'Mark as not reviewed' : 'Mark as reviewed'}
-                aria-label={reviewed ? 'Mark as not reviewed' : 'Mark as reviewed'}
-                aria-pressed={reviewed}
-                disabled={busy}
-                onClick={() => void toggleReviewed()}
+                className="commit-view-button"
+                title="Next commit"
+                aria-label="Next commit"
+                disabled={!(nav.canNext ?? (nav.index >= 0 && nav.index < nav.total - 1))}
+                onClick={nav.onNext}
               >
-                <SealCheckIcon checked={reviewed} />
-                Reviewed
+                <CaretRightIcon />
               </button>
-              <div className="commit-nav">
-                <button
-                  type="button"
-                  className="commit-view-button"
-                  title="Previous commit"
-                  aria-label="Previous commit"
-                  disabled={!(nav.canPrev ?? nav.index > 0)}
-                  onClick={nav.onPrev}
-                >
-                  <CaretLeftIcon />
-                </button>
-                <span className="commit-nav-index">
-                  {nav.index + 1} / {nav.total}
-                </span>
-                <button
-                  type="button"
-                  className="commit-view-button"
-                  title="Next commit"
-                  aria-label="Next commit"
-                  disabled={!(nav.canNext ?? (nav.index >= 0 && nav.index < nav.total - 1))}
-                  onClick={nav.onNext}
-                >
-                  <CaretRightIcon />
-                </button>
-              </div>
             </div>
           </div>
         </div>
+      </div>
 
+      <section className="commit-message-panel">
         <div className="commit-message-content">
           <div className="commit-message-prose">
             <EditableCommitText
@@ -3166,9 +3233,6 @@ export function CommitReview({
         <aside className={`file-list${fileListCollapsed ? ' is-collapsed' : ''}`}>
           <div className={`file-list-heading${fileListScrolled ? ' is-scrolled' : ''}`}>
             <FileListViewSwitcher view={fileListView} onChange={setFileListView} />
-            <h3>
-              {files.length} {files.length === 1 ? 'file' : 'files'}
-            </h3>
           </div>
           {!fileListCollapsed ? (
             <>
@@ -3240,34 +3304,15 @@ export function CommitReview({
         <div className="diff-files">
           {files.length === 0 ? (
             <p className="empty">No files in this commit.</p>
+          ) : diffFileGroups ? (
+            diffFileGroups.map((group) => (
+              <Fragment key={group.label}>
+                <h2 className="diff-group-heading">{group.label}</h2>
+                {group.files.map(renderFileDiffSection)}
+              </Fragment>
+            ))
           ) : (
-            viewFiles.map((file) => {
-              const orderedIds = commentsByFile.get(file.path)
-              const fileIds = orderedIds?.length ? orderedIds : NO_COMMENT_IDS
-              const fileCommentGroup = fileCommentsByPath.get(file.path)
-              return (
-              <FileDiffSection
-                key={`${commit.sha}:${file.path}`}
-                file={file}
-                commitSha={commit.sha}
-                expanded={!collapsedPaths.has(file.path)}
-                lineComments={fileCommentGroup?.lineComments ?? NO_LINE_COMMENTS}
-                fileComments={fileCommentGroup?.fileComments ?? NO_FILE_COMMENTS}
-                draftLine={draftLine?.path === file.path ? draftLine : null}
-                draftFilePath={draftFilePath === file.path ? draftFilePath : null}
-                busy={busy}
-                {...fileHandlers}
-                autoApplyEnabled={autoApplyEnabled}
-                showWhitespace={showWhitespace}
-                diffStrategy={diffStrategies[diffStrategyKey(file.path)] ?? DEFAULT_DIFF_STRATEGY}
-                diffStrategyLoading={strategyLoadingKeys.has(diffStrategyKey(file.path))}
-                fileCommentIds={fileIds}
-                focusCommentId={activeCommentId}
-                focusCommentRequest={focusCommentRequest}
-                dispatchingCommentIds={dispatchingCommentIds}
-              />
-              )
-            })
+            viewFiles.map(renderFileDiffSection)
           )}
         </div>
       </div>

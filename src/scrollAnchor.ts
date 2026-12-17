@@ -46,3 +46,19 @@ export function computeScrollTop(
   const nextScrollTop = Math.max(0, scrollTop + sectionShift)
   return nextScrollTop
 }
+
+/**
+ * Returns the page scroll position that keeps a collapsed file header at its pre-collapse
+ * viewport position (or at the sticky threshold when the header was pushed above it).
+ */
+export function computeCollapseScrollTop(
+  scrollTop: number,
+  beforeHeaderTop: number,
+  afterHeaderTop: number,
+  stickyTop: number,
+): number {
+  const targetHeaderTop = Math.max(beforeHeaderTop, stickyTop)
+  const headerShift = afterHeaderTop - targetHeaderTop
+  const nextScrollTop = Math.max(0, scrollTop + headerShift)
+  return nextScrollTop
+}

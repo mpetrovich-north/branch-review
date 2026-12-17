@@ -1121,7 +1121,10 @@ export default function App() {
       {error ? <p className="error banner">{error}</p> : null}
 
       <div className={`main-layout${commitsCollapsed ? ' commits-collapsed' : ''}`}>
-        <aside className={`commit-list${commitsCollapsed ? ' is-collapsed' : ''}`}>
+        <aside
+          className={`commit-list${commitsCollapsed ? ' is-collapsed' : ''}`}
+          onClick={commitsCollapsed ? () => setCommitsCollapsed(false) : undefined}
+        >
           <div className="commit-list-header">
             {commitsCollapsed ? (
               <button
@@ -1129,7 +1132,10 @@ export default function App() {
                 className="commit-list-toggle"
                 aria-expanded={false}
                 title="Show commits"
-                onClick={() => setCommitsCollapsed(false)}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setCommitsCollapsed(false)
+                }}
               >
                 <svg
                   className="commit-list-toggle-icon"
