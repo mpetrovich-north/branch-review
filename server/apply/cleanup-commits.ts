@@ -1004,6 +1004,7 @@ async function stampReviewTips(repoPath: string, config: ReviewConfig): Promise<
     reviewBranch: config.reviewBranch,
     autoApply: config.autoApply,
     autoApplyDriver: config.autoApplyDriver,
+    autoApplyModel: config.autoApplyModel,
     autoApplyDelaySeconds: config.autoApplyDelaySeconds,
   })
 }

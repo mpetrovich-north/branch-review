@@ -45,7 +45,7 @@ import type {
   RepoInfo,
 } from './types'
 import { ApplyControls } from './ApplyControls'
-import { countCommentsToApply } from './applyButtonState'
+import { countCommentsToApply, hasApplyingComments } from './applyButtonState'
 import { missingAgentMessage } from './agentLabels'
 import { isInternalReviewBranch } from './internal-branches'
 import { parseViewUrl, replaceViewUrl } from './viewUrl'
@@ -341,6 +341,7 @@ export default function App() {
         reviewBranch,
         autoApply: current.config?.autoApply,
         autoApplyDriver: current.config?.autoApplyDriver,
+        autoApplyModel: current.config?.autoApplyModel,
         autoApplyDelaySeconds: current.config?.autoApplyDelaySeconds ?? 0,
       })
       return { ...current, config }
@@ -490,6 +491,7 @@ export default function App() {
         reviewBranch,
         autoApply: meta?.config?.autoApply,
         autoApplyDriver: meta?.config?.autoApplyDriver,
+        autoApplyModel: meta?.config?.autoApplyModel,
         autoApplyDelaySeconds: meta?.config?.autoApplyDelaySeconds ?? 0,
       })
         .then(async ({ config }) => {
@@ -692,6 +694,7 @@ export default function App() {
   const ready = configIsReady(meta?.config ?? null)
   const autoApplyEnabled = meta?.config?.autoApply === true
   const commentsToApplyCount = countCommentsToApply(comments)
+  const anyCommentApplying = hasApplyingComments(comments)
   const chosenDriver: ApplyDriver =
     meta?.config?.autoApplyDriver ?? applyDrivers?.suggested ?? 'cursor'
   const chosenDriverStatus = applyDrivers?.drivers.find((status) => status.driver === chosenDriver)
@@ -903,6 +906,7 @@ export default function App() {
         reviewBranch: reviewDraft.trim(),
         autoApply: checked,
         autoApplyDriver: meta?.config?.autoApplyDriver,
+        autoApplyModel: meta?.config?.autoApplyModel,
         autoApplyDelaySeconds: meta?.config?.autoApplyDelaySeconds ?? 0,
       })
       setMeta((current) => (current ? { ...current, config } : current))
@@ -970,6 +974,7 @@ export default function App() {
         reviewBranch: reviewDraft.trim(),
         autoApply: meta?.config?.autoApply,
         autoApplyDriver: driver,
+        autoApplyModel: meta?.config?.autoApplyModel,
         autoApplyDelaySeconds: meta?.config?.autoApplyDelaySeconds ?? 0,
       })
       setMeta((current) => (current ? { ...current, config } : current))
@@ -981,6 +986,33 @@ export default function App() {
         })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to change the apply agent')
+    } finally {
+      setSavingConfig(false)
+    }
+  }
+
+  async function changeApplyModel(nextModel: string) {
+    if (!ready) {
+      return
+    }
+    const normalized = nextModel.trim() || undefined
+    if (normalized === meta?.config?.autoApplyModel) {
+      return
+    }
+    setSavingConfig(true)
+    setError(null)
+    try {
+      const { config } = await saveConfig({
+        baseBranch: baseDraft.trim(),
+        reviewBranch: reviewDraft.trim(),
+        autoApply: meta?.config?.autoApply,
+        autoApplyDriver: meta?.config?.autoApplyDriver,
+        autoApplyModel: normalized,
+        autoApplyDelaySeconds: meta?.config?.autoApplyDelaySeconds ?? 0,
+      })
+      setMeta((current) => (current ? { ...current, config } : current))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to change the apply model')
     } finally {
       setSavingConfig(false)
     }
@@ -1027,6 +1059,7 @@ export default function App() {
           reviewBranch,
           autoApply: meta?.config?.autoApply,
           autoApplyDriver: meta?.config?.autoApplyDriver,
+          autoApplyModel: meta?.config?.autoApplyModel,
           autoApplyDelaySeconds: meta?.config?.autoApplyDelaySeconds ?? 0,
         })
         setMeta((current) => (current ? { ...current, config } : current))
@@ -1152,13 +1185,16 @@ export default function App() {
         <ApplyControls
           autoApply={autoApplyEnabled}
           unresolvedCount={commentsToApplyCount}
-          applying={applyingReviewFixes}
+          applying={applyingReviewFixes || anyCommentApplying}
           disabled={!ready}
+          scopeKey={`${repoPath}:${reviewDraft}`}
           driver={chosenDriver}
           driverDisabled={savingConfig}
+          model={meta?.config?.autoApplyModel ?? ''}
           onApply={() => void runApplyReviewFixes()}
           onToggleAutoApply={(checked) => void toggleAutoApply(checked)}
           onChangeDriver={(driver) => void changeApplyDriver(driver)}
+          onChangeModel={(nextModel) => void changeApplyModel(nextModel)}
         />
       </div>
       {driverHint ? <p className="apply-driver-hint">{driverHint}</p> : null}

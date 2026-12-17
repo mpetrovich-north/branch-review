@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { buildApplyButtonState, countCommentsToApply } from '../src/applyButtonState.js'
+import {
+  APPLY_LOADING_PHRASES,
+  buildApplyButtonState,
+  countCommentsToApply,
+  getApplyingLabel,
+  hasApplyingComments,
+} from '../src/applyButtonState.js'
 import type { Comment } from '../src/types.js'
 
 describe('buildApplyButtonState', () => {
-  it('when auto apply is on then the button is disabled and says Auto applying', () => {
+  it('when auto apply is on then the button is disabled and says Auto Applying Comments', () => {
     const state = buildApplyButtonState({ autoApply: true, unresolvedCount: 3, applying: false })
 
-    assert.deepEqual(state, { label: 'Auto applying', disabled: true, tone: 'idle' })
+    assert.deepEqual(state, { label: 'Auto Applying Comments', disabled: true, tone: 'idle' })
   })
 
   it('when auto apply is off and no comments are unresolved then the button is disabled and says No comments to apply', () => {
@@ -38,6 +44,67 @@ describe('buildApplyButtonState', () => {
     const state = buildApplyButtonState({ autoApply: true, unresolvedCount: 0, applying: true })
 
     assert.equal(state.label, 'Applying…')
+  })
+
+  it('when all comments were applied and none remain then the button is disabled and says All comments applied', () => {
+    const state = buildApplyButtonState({
+      autoApply: false,
+      unresolvedCount: 0,
+      applying: false,
+      allApplied: true,
+    })
+
+    assert.deepEqual(state, { label: 'All comments applied', disabled: true, tone: 'done' })
+  })
+
+  it('when all comments were applied and auto apply is on then the button still says All comments applied', () => {
+    const state = buildApplyButtonState({
+      autoApply: true,
+      unresolvedCount: 0,
+      applying: false,
+      allApplied: true,
+    })
+
+    assert.deepEqual(state, { label: 'All comments applied', disabled: true, tone: 'done' })
+  })
+
+  it('when allApplied is true but a new comment is open then the button returns to ready', () => {
+    const state = buildApplyButtonState({
+      autoApply: false,
+      unresolvedCount: 1,
+      applying: false,
+      allApplied: true,
+    })
+
+    assert.deepEqual(state, { label: 'Apply 1 comment', disabled: false, tone: 'ready' })
+  })
+})
+
+describe('getApplyingLabel', () => {
+  it('when tick is zero then returns Applying…', () => {
+    const label = getApplyingLabel(0)
+
+    assert.equal(label, 'Applying…')
+  })
+
+  it('when tick is one then returns the first loading phrase', () => {
+    const label = getApplyingLabel(1)
+
+    assert.equal(label, APPLY_LOADING_PHRASES[0])
+  })
+
+  it('when tick exceeds the phrase count then wraps around to the first phrase', () => {
+    const phrases = ['Reticulating splines…', 'Untangling diffs…']
+
+    const label = getApplyingLabel(3, phrases)
+
+    assert.equal(label, 'Reticulating splines…')
+  })
+
+  it('when phrases is empty then returns Applying…', () => {
+    const label = getApplyingLabel(2, [])
+
+    assert.equal(label, 'Applying…')
   })
 })
 
@@ -72,6 +139,34 @@ describe('countCommentsToApply', () => {
     const count = countCommentsToApply(comments)
 
     assert.equal(count, 1)
+  })
+})
+
+describe('hasApplyingComments', () => {
+  it('when an unresolved comment has applyingAt then returns true', () => {
+    const comments = [buildComment({ id: 'busy', applyingAt: '2026-01-01T00:00:05.000Z' })]
+
+    const result = hasApplyingComments(comments)
+
+    assert.equal(result, true)
+  })
+
+  it('when a resolved comment has applyingAt then returns false', () => {
+    const comments = [
+      buildComment({ id: 'done', resolved: true, applyingAt: '2026-01-01T00:00:05.000Z' }),
+    ]
+
+    const result = hasApplyingComments(comments)
+
+    assert.equal(result, false)
+  })
+
+  it('when no comments have applyingAt then returns false', () => {
+    const comments = [buildComment({ id: 'open' })]
+
+    const result = hasApplyingComments(comments)
+
+    assert.equal(result, false)
   })
 })
 

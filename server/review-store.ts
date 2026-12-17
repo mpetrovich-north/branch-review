@@ -30,6 +30,7 @@ export type StoredConfig = {
   reviewBranch?: string
   autoApply?: boolean
   autoApplyDriver?: 'cursor' | 'claude'
+  autoApplyModel?: string
   autoApplyDelaySeconds?: number
   reviewTipSha?: string
   baseTipSha?: string
@@ -165,6 +166,7 @@ async function sanitizeConfig(
     ...(reviewBranch ? { reviewBranch } : {}),
     ...(settings.autoApply !== undefined ? { autoApply: settings.autoApply } : {}),
     ...(settings.autoApplyDriver ? { autoApplyDriver: settings.autoApplyDriver } : {}),
+    ...(settings.autoApplyModel ? { autoApplyModel: settings.autoApplyModel } : {}),
     ...(settings.autoApplyDelaySeconds !== undefined
       ? { autoApplyDelaySeconds: settings.autoApplyDelaySeconds }
       : {}),

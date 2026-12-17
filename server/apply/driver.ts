@@ -76,7 +76,11 @@ export function buildDriverInvocation(
   driver: HeadlessDriver,
   mode: ApplyMode,
   prompt: string,
+  model?: string,
 ): DriverInvocation {
+  const trimmedModel = model?.trim()
+  const modelArgs = trimmedModel ? ['--model', trimmedModel] : []
+
   if (driver === 'claude') {
     // Without a permission mode, `claude -p` cannot write files. `acceptEdits`
     // allows file edits only. Shell commands stay blocked. `ask` keeps the
@@ -87,14 +91,14 @@ export function buildDriverInvocation(
       // Placed before `-p` because the option takes a list and would swallow the prompt.
       args.push(`--allowedTools=${CLAUDE_HISTORY_TOOLS}`)
     }
-    args.push('-p', prompt, '--output-format', 'text')
+    args.push(...modelArgs, '-p', prompt, '--output-format', 'text')
     if (mode === 'edit' || mode === 'history') {
       args.push('--permission-mode', 'acceptEdits')
     }
     return { args }
   }
 
-  const args = ['-p', '--trust']
+  const args = ['-p', '--trust', ...modelArgs]
   if (mode === 'edit' || mode === 'history') {
     args.push('--force')
   } else {
@@ -217,13 +221,14 @@ export async function runApplyDriver(
   prompt: string,
   mode: ApplyMode = 'edit',
   env: NodeJS.ProcessEnv = agentEnv(),
+  model?: string,
 ): Promise<string> {
   const override = env.BRANCH_REVIEW_APPLY_CMD?.trim()
   if (override) {
     return runOverride(override, mode, cwd, prompt, env)
   }
 
-  const { args } = buildDriverInvocation(driver, mode, prompt)
+  const { args } = buildDriverInvocation(driver, mode, prompt, model)
 
   for (const command of DRIVER_COMMANDS[driver]) {
     try {

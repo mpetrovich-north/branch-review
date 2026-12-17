@@ -17,4 +17,14 @@ describe('storedConfigSchema', () => {
     const parsed = storedConfigSchema.parse({ baseBranch: 'main', autoApplyDriver: 'claude' })
     assert.equal(parsed.autoApplyDriver, 'claude')
   })
+
+  it('when autoApplyModel is blank then it is treated as unset', () => {
+    const parsed = storedConfigSchema.parse({ baseBranch: 'main', autoApplyModel: '   ' })
+    assert.equal(parsed.autoApplyModel, undefined)
+  })
+
+  it('when autoApplyModel is set then it is trimmed and kept', () => {
+    const parsed = storedConfigSchema.parse({ baseBranch: 'main', autoApplyModel: ' gpt-5 ' })
+    assert.equal(parsed.autoApplyModel, 'gpt-5')
+  })
 })

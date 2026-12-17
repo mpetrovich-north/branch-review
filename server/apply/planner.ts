@@ -570,7 +570,14 @@ export async function planOpenComments(
       comments: open,
       messageEdits: before.messageEdits ?? {},
     })
-    const output = await runApplyDriver(driver, worktree, prompt, 'history', options.env)
+    const output = await runApplyDriver(
+      driver,
+      worktree,
+      prompt,
+      'history',
+      options.env,
+      config.autoApplyModel,
+    )
     const report = parsePlanReport(output)
 
     const coverage = checkReportCoverage(report, openIds)

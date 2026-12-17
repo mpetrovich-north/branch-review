@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { shortAgentLabel } from './agentLabels'
-import { buildApplyButtonState } from './applyButtonState'
+import { buildApplyButtonState, getApplyingLabel } from './applyButtonState'
 import { CheckIcon, SlidersIcon } from './icons'
 import type { ApplyDriver } from './types'
 
 const MENU_GAP_PX = 4
+const INITIAL_PHRASE_DELAY_MS = 2500
+const PHRASE_ROTATE_INTERVAL_MS = 3000
 
 const APPLY_DRIVERS = ['cursor', 'claude'] as const
 
@@ -20,28 +22,84 @@ export function ApplyControls({
   unresolvedCount,
   applying,
   disabled,
+  scopeKey,
   driver,
   driverDisabled,
+  model,
   onApply,
   onToggleAutoApply,
   onChangeDriver,
+  onChangeModel,
 }: {
   autoApply: boolean
   unresolvedCount: number
   applying: boolean
   disabled: boolean
+  scopeKey: string
   driver: ApplyDriver
   driverDisabled: boolean
+  model: string
   onApply: () => void
   onToggleAutoApply: (checked: boolean) => void
   onChangeDriver: (driver: ApplyDriver) => void
+  onChangeModel: (model: string) => void
 }) {
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
+  const [modelDraft, setModelDraft] = useState(model)
+  const [loadingTick, setLoadingTick] = useState(0)
+  const [allApplied, setAllApplied] = useState(false)
+  const [prevScopeKey, setPrevScopeKey] = useState(scopeKey)
+  const [prevApplying, setPrevApplying] = useState(applying)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const agentLabelId = useId()
+  const modelInputId = useId()
   const open = position !== null
-  const state = buildApplyButtonState({ autoApply, unresolvedCount, applying })
+
+  if (prevScopeKey !== scopeKey) {
+    setPrevScopeKey(scopeKey)
+    setPrevApplying(applying)
+    setAllApplied(false)
+    setLoadingTick(0)
+  } else if (prevApplying !== applying) {
+    setPrevApplying(applying)
+    if (prevApplying && !applying && unresolvedCount === 0) {
+      setAllApplied(true)
+    } else if (applying) {
+      setAllApplied(false)
+    }
+    if (!applying) {
+      setLoadingTick(0)
+    }
+  } else if (allApplied && unresolvedCount > 0) {
+    setAllApplied(false)
+  }
+
+  const state = buildApplyButtonState({ autoApply, unresolvedCount, applying, allApplied })
+  const buttonLabel = state.tone === 'busy' ? getApplyingLabel(loadingTick) : state.label
+
+  useEffect(() => {
+    if (!applying) {
+      return
+    }
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    if (reducedMotion) {
+      return
+    }
+    let intervalId: number | null = null
+    const timeoutId = window.setTimeout(() => {
+      setLoadingTick(1)
+      intervalId = window.setInterval(() => {
+        setLoadingTick((prev) => prev + 1)
+      }, PHRASE_ROTATE_INTERVAL_MS)
+    }, INITIAL_PHRASE_DELAY_MS)
+    return () => {
+      window.clearTimeout(timeoutId)
+      if (intervalId !== null) {
+        window.clearInterval(intervalId)
+      }
+    }
+  }, [applying])
 
   useEffect(() => {
     if (!open) return
@@ -80,6 +138,7 @@ export function ApplyControls({
     }
     const rect = buttonRef.current?.getBoundingClientRect()
     if (!rect) return
+    setModelDraft(model)
     setPosition({ top: rect.bottom + MENU_GAP_PX, left: rect.left })
   }
 
@@ -93,11 +152,21 @@ export function ApplyControls({
     closeAndFocusButton()
   }
 
+  function commitModel() {
+    const trimmed = modelDraft.trim()
+    if (trimmed !== model) {
+      onChangeModel(trimmed)
+    }
+  }
+
   function onMenuKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
       closeAndFocusButton()
+      return
+    }
+    if (e.target instanceof HTMLInputElement) {
       return
     }
     if (e.key === 'Tab') {
@@ -147,7 +216,8 @@ export function ApplyControls({
         disabled={disabled || state.disabled}
         onClick={onApply}
       >
-        {state.label}
+        {state.tone === 'done' ? <CheckIcon className="apply-button-check" /> : null}
+        {buttonLabel}
         {state.tone === 'busy' ? <ApplySparkles /> : null}
       </button>
       {position
@@ -196,6 +266,29 @@ export function ApplyControls({
                     {shortAgentLabel(option)}
                   </button>
                 ))}
+              </div>
+              <div className="diff-options-separator" role="separator" />
+              <div className="diff-options-field">
+                <label htmlFor={modelInputId} className="diff-options-section-label">
+                  Model
+                </label>
+                <input
+                  id={modelInputId}
+                  type="text"
+                  className="diff-options-input"
+                  value={modelDraft}
+                  placeholder="Default model"
+                  disabled={disabled || driverDisabled}
+                  onChange={(e) => setModelDraft(e.target.value)}
+                  onBlur={commitModel}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      commitModel()
+                      closeAndFocusButton()
+                    }
+                  }}
+                />
               </div>
             </div>,
             document.body,

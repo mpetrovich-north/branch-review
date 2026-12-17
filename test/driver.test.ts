@@ -39,6 +39,46 @@ describe('buildDriverInvocation', () => {
     assert.deepEqual(args, ['-p', '--trust', '--mode', 'ask', 'why?', '--output-format', 'text'])
     assert.ok(!args.includes('--force'))
   })
+
+  test('when no model is given then the args omit the model flag', () => {
+    const claudeInvocation = buildDriverInvocation('claude', 'edit', 'fix it', '')
+    const cursorInvocation = buildDriverInvocation('cursor', 'edit', 'fix it', '   ')
+
+    assert.ok(!claudeInvocation.args.includes('--model'))
+    assert.ok(!cursorInvocation.args.includes('--model'))
+  })
+
+  test('when a model is given for claude then the model flag comes before the prompt flag', () => {
+    const { args } = buildDriverInvocation('claude', 'edit', 'fix it', 'claude-sonnet-4-5')
+
+    assert.deepEqual(args, [
+      '--model',
+      'claude-sonnet-4-5',
+      '-p',
+      'fix it',
+      '--output-format',
+      'text',
+      '--permission-mode',
+      'acceptEdits',
+    ])
+  })
+
+  test('when a model is given for cursor then the model flag is included and the prompt stays after the flags', () => {
+    const { args } = buildDriverInvocation('cursor', 'edit', 'fix it', 'gpt-5')
+
+    assert.deepEqual(args, [
+      '-p',
+      '--trust',
+      '--model',
+      'gpt-5',
+      '--force',
+      'fix it',
+      '--output-format',
+      'text',
+    ])
+    const outputFormatIndex = args.indexOf('--output-format')
+    assert.equal(args[outputFormatIndex - 1], 'fix it')
+  })
 })
 
 describe('runApplyDriver', () => {

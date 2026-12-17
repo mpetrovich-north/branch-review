@@ -208,6 +208,8 @@ async function runOneApply(
         worktree,
         buildQuestionPrompt(comment, contextText),
         'ask',
+        undefined,
+        config.autoApplyModel,
       )
       const trimmed = answer.trim()
       await mutateComments(repoPath, branch, base, (file) => {
@@ -239,6 +241,8 @@ async function runOneApply(
         worktree,
         buildFixPrompt(contextText, comment, targetPath(comment)),
         'edit',
+        undefined,
+        config.autoApplyModel,
       )
       if (agentOutput.includes(HISTORY_REWRITE_MARKER)) {
         throw new AdditiveOnlyError(

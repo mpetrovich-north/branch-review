@@ -1406,30 +1406,30 @@ pre,
   cursor: default;
 }
 
-.branch-fields .icon-button {
+.branch-fields .field .icon-button {
   width: 1.125rem;
   height: 1.5rem;
   border-radius: var(--radius-sm);
 }
 
-.branch-fields .icon-button:hover:not(:disabled),
-.branch-fields .icon-button:focus-visible:not(:disabled) {
+.branch-fields .field .icon-button:hover:not(:disabled),
+.branch-fields .field .icon-button:focus-visible:not(:disabled) {
   color: var(--text);
   border-color: transparent;
   background: transparent;
 }
 
-.branch-fields .icon-button:focus-visible:not(:disabled) {
+.branch-fields .field .icon-button:focus-visible:not(:disabled) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
-.branch-fields .icon-button[aria-busy='true'] svg {
+.branch-fields .field .icon-button[aria-busy='true'] svg {
   animation: branch-review-spin 0.9s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .branch-fields .icon-button[aria-busy='true'] svg {
+  .branch-fields .field .icon-button[aria-busy='true'] svg {
     animation: none;
   }
 }
@@ -1497,6 +1497,34 @@ pre,
   height: 14px;
   flex-shrink: 0;
   color: var(--accent);
+}
+
+.diff-options-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0 0.25rem 0.25rem;
+}
+
+.diff-options-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+}
+
+.diff-options-input:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
+
+.diff-options-input:disabled {
+  opacity: 0.55;
 }
 
 .commit-body-wrap {
@@ -2846,6 +2874,10 @@ pre,
 
 .apply-button {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 1.85rem;
@@ -2898,6 +2930,12 @@ pre,
 
 .apply-button[data-tone='busy'] {
   overflow: visible;
+}
+
+.apply-button-check {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
 }
 
 .apply-sparkles {
@@ -3010,6 +3048,11 @@ pre,
 
 .comment-footer .comment-reply-btn {
   min-width: 4.75rem;
+}
+
+.comment-footer .comment-dispatch-btn {
+  min-width: 6.75rem;
+  justify-content: center;
 }
 
 .comment-footer .comment-delete-btn,

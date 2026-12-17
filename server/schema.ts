@@ -131,9 +131,16 @@ export const setReviewedSchema = z.object({
   reviewed: z.boolean(),
 })
 
+const autoApplyModelSchema = z
+  .string()
+  .trim()
+  .transform((value) => (value.length > 0 ? value : undefined))
+  .optional()
+
 const autoApplyConfigFields = {
   autoApply: z.boolean().optional(),
   autoApplyDriver: z.enum(['cursor', 'claude']).optional(),
+  autoApplyModel: autoApplyModelSchema,
   autoApplyDelaySeconds: z.number().int().min(0).max(300).optional(),
 }
 

@@ -1282,13 +1282,16 @@ function EditableComment({
                       {resolved ? 'Reopen' : 'Resolve'}
                     </button>
                     {resolved ? null : applyingActive && applyingReplyId === null ? (
-                      <span
-                        className="comment-icon-btn comment-apply-spinner"
+                      <button
+                        type="button"
+                        className="btn ghost comment-dispatch-btn is-applying"
                         title="Agent is processing this message"
                         aria-label="Agent is processing this message"
+                        disabled
                       >
-                        <SpinnerIcon />
-                      </span>
+                        <AgentIcon />
+                        Applying...
+                      </button>
                     ) : applyingActive ? (
                       <span className="comment-icon-slot" aria-hidden="true" />
                     ) : applyState === 'pending' ? (
@@ -1324,8 +1327,8 @@ function EditableComment({
                         disabled={busy || editing}
                         onClick={() => void onDispatch(comment.id, !dispatched)}
                       >
-                        {showDispatchSpinner ? <SpinnerIcon /> : <AgentIcon />}
-                        Apply
+                        <AgentIcon />
+                        {showDispatchSpinner ? 'Applying...' : 'Apply'}
                       </button>
                     )}
                     <button

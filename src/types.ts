@@ -113,6 +113,7 @@ export type ReviewConfig = {
   reviewBranch: string
   autoApply?: boolean
   autoApplyDriver?: ApplyDriver
+  autoApplyModel?: string
   autoApplyDelaySeconds?: number
   reviewTipSha?: string
   baseTipSha?: string
@@ -123,6 +124,7 @@ export type StoredConfig = {
   reviewBranch?: string
   autoApply?: boolean
   autoApplyDriver?: ApplyDriver
+  autoApplyModel?: string
   autoApplyDelaySeconds?: number
   reviewTipSha?: string
   baseTipSha?: string
