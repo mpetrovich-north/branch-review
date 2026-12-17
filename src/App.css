@@ -874,13 +874,16 @@ pre,
   position: sticky;
   top: var(--sticky-top);
   z-index: 14;
-  background: var(--bg);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
   display: flex;
   justify-content: space-between;
   gap: 1rem;
   align-items: flex-start;
+  margin-left: -1.1rem;
   /* Same top inset when stuck and at rest (main-pane 0.85 + former panel 0.15). */
-  padding: calc(0.85rem + 0.15rem) 1.1rem 0.7rem 0;
+  padding: calc(0.85rem + 0.15rem) 1.1rem 0.7rem 1.1rem;
 }
 
 .commit-title-block {
