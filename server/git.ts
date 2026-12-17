@@ -3,6 +3,7 @@ import { promisify } from 'node:util'
 
 import { isInternalReviewBranch } from './internal-branches.js'
 import { sortBranchNames } from './branch-sort.js'
+import { chooseAutoDiffStrategy } from './auto-diff-strategy.js'
 import { withHunkScopes } from './hunkScope.js'
 import { structuralDiffLines } from './structuralDiff.js'
 
@@ -289,11 +290,12 @@ export type DiffFile = {
 }
 
 /**
- * Diff strategies a client can request. `structural` (the default) pairs
- * declarations by name before diffing lines (see structuralDiff.ts). `lines`
- * is git's own line diff.
+ * Diff strategies a client can request. `auto` (the default) compares
+ * `structural` and `lines` per file (see auto-diff-strategy.ts). `structural`
+ * pairs declarations by name before diffing lines (see structuralDiff.ts).
+ * `lines` is git's own line diff.
  */
-export const DIFF_STRATEGIES = ['structural', 'lines'] as const
+export const DIFF_STRATEGIES = ['auto', 'structural', 'lines'] as const
 
 export type DiffStrategy = (typeof DIFF_STRATEGIES)[number]
 
@@ -329,7 +331,7 @@ export async function getCommitDiff(
   sha: string,
   options: CommitDiffOptions = {},
 ): Promise<DiffFile[]> {
-  const { strategy = 'structural', path, oldPath } = options
+  const { strategy = 'auto', path, oldPath } = options
   const args = ['show', '--format=', '--unified=3', '--find-renames', sha]
   if (path) {
     args.push('--', path)
@@ -337,14 +339,15 @@ export async function getCommitDiff(
   }
   const parsed = parseUnifiedDiff(await git(repoPath, args))
   const files =
-    strategy === 'structural'
-      ? await mapWithLimit(parsed, STRUCTURAL_CONCURRENCY, (file) =>
-          structuralizeFile(repoPath, sha, file),
+    strategy === 'lines'
+      ? parsed
+      : await mapWithLimit(parsed, STRUCTURAL_CONCURRENCY, (file) =>
+          applyDiffStrategy(repoPath, sha, file, strategy),
         )
-      : parsed
-  return mapWithLimit(files, STRUCTURAL_CONCURRENCY, (file) =>
+  const scoped = await mapWithLimit(files, STRUCTURAL_CONCURRENCY, (file) =>
     scopeFileHunks(repoPath, sha, file),
   )
+  return scoped
 }
 
 /** Each structural file costs two `git show` processes; cap how many run at once. */
@@ -386,14 +389,16 @@ async function mapWithLimit<T, R>(
 }
 
 /**
- * Re-diffs a modified or renamed text file with the structural differ. Falls
- * back to git's diff when a side is missing (added/deleted file) or the file
- * looks binary.
+ * Re-diffs a modified or renamed text file with the structural differ when
+ * `strategy` is `'structural'` or when `'auto'` picks structural over git's
+ * line diff. Falls back to git's diff when a side is missing (added/deleted
+ * file) or the file looks binary.
  */
-async function structuralizeFile(
+async function applyDiffStrategy(
   repoPath: string,
   sha: string,
   file: DiffFile,
+  strategy: 'auto' | 'structural',
 ): Promise<DiffFile> {
   if (file.status === 'added' || file.status === 'deleted') return file
   const [oldText, newText] = await Promise.all([
@@ -401,9 +406,21 @@ async function structuralizeFile(
     getCommitFileSource(repoPath, sha, file.path, 'new'),
   ])
   if (oldText === null || newText === null) return file
-  if (oldText.includes('\0') || newText.includes('\0')) return file
-  const lines = structuralDiffLines(oldText, newText)
-  return lines.length === 0 ? file : { ...file, lines }
+  const isBinary = oldText.includes('\0') || newText.includes('\0')
+  if (isBinary) return file
+  const structuralLines = structuralDiffLines(oldText, newText)
+  if (structuralLines.length === 0) return file
+  if (strategy === 'structural') {
+    return { ...file, lines: structuralLines }
+  }
+  const chosen = chooseAutoDiffStrategy({
+    path: file.path,
+    status: file.status,
+    linesDiff: file.lines,
+    structuralDiff: structuralLines,
+    isBinary,
+  })
+  return chosen === 'structural' ? { ...file, lines: structuralLines } : file
 }
 
 /**
