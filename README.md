@@ -78,9 +78,11 @@ Send comments with the sparkle, at whichever scope suits you:
 
 The bulk actions show a count and disappear once there is nothing left to send.
 
-The server applies each sent comment. A fix is committed as `fix(review): ...` and cherry-picked onto the review branch. A question gets an agent reply in the thread. The sparkle and auto-apply only add commits.
+The server applies each sent comment. A fix is committed with `git commit --fixup=<reviewed SHA>` and cherry-picked onto the review branch. A question gets an agent reply in the thread. The sparkle and auto-apply only add commits.
 
-**Apply comments** (in the sidebar) is the one action that rewrites history. It gives all open comments to the agent in one run, so a commit-level comment can ask to split, combine or reorder commits. If comments conflict, nothing is applied and each conflicting comment gets a reply. Then it folds `fix(review):` commits and writes commit message edits. The old tip is saved under `refs/branch-review/backup/`.
+**Apply comments** adds fixups for code changes. To guide cleanup, leave a **commit comment on the fixup**, such as “Split this commit and fold its pieces into the appropriate parents” or “Fold this into `abc1234`.” Use a file or line comment for code edits. Auto-apply leaves regroup instructions open.
+
+**Clean up commits** runs `git rebase -i --autosquash` in a scratch worktree and applies saved commit messages. It also handles older `fix(review):` commits. Cleanup calls the agent only for regroup instructions or Git conflicts. The server checks that the final tree matches the original and saves the old tip under `refs/branch-review/backup/` before it moves the review branch.
 
 The server only accepts requests from `localhost`. You cannot open the UI from another machine.
 

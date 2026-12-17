@@ -26,7 +26,50 @@ function allComments(status, summary, conflictsWith = []) {
   }))
 }
 
-if (scenario === 'split') {
+if (scenario.startsWith('regroup-')) {
+  if (
+    !prompt.includes('Prepare detached fixup pieces') ||
+    process.env.BRANCH_REVIEW_MODE !== 'history'
+  ) {
+    throw new Error('Expected a regroup plan')
+  }
+  const first = git('rev-parse', 'HEAD~2')
+  const second = git('rev-parse', 'HEAD~1')
+  const pieces = []
+  git('switch', '--quiet', '--detach', second)
+  if (scenario === 'regroup-split' || scenario === 'regroup-incomplete') {
+    const current = readFileSync('calc.js', 'utf8')
+    writeFileSync('calc.js', `// sum fixed\n${current}`)
+    git('commit', '-a', `--fixup=${first}`, '-m', `Review-Target: ${first}`)
+    pieces.push(git('rev-parse', 'HEAD'))
+  }
+  if (scenario !== 'regroup-incomplete') {
+    git('restore', `--source=${oldSha}`, '--worktree', '--', 'calc.js')
+    const owner = scenario === 'regroup-wrong' ? first : second
+    git('commit', '-a', `--fixup=${owner}`, '-m', `Review-Target: ${owner}`)
+    pieces.push(git('rev-parse', 'HEAD'))
+  }
+  git('switch', '--quiet', 'branch-review/plan')
+  report({
+    comments: allComments('applied', 'Prepared fixups'),
+    commits: [{ old: oldSha, new: pieces }],
+  })
+} else if (scenario.startsWith('resolve-')) {
+  if (!prompt.includes('BRANCH_REVIEW_RESOLVED') || process.env.BRANCH_REVIEW_MODE !== 'edit') {
+    throw new Error('Expected conflict resolution in edit mode')
+  }
+  const subject = git('show', '-s', '--format=%s', 'REBASE_HEAD')
+  if (scenario === 'resolve-rename') {
+    const declaration = subject === 'add manager' ? 'export const m = SavedViewsApi\n' : ''
+    writeFileSync('manager.js', `import { SavedViewsApi } from './api.js'\n${declaration}`)
+  } else if (scenario !== 'resolve-markers') {
+    const first = subject.startsWith('fixup!')
+    const value = first ? 'line-1-fixed' : 'line-3'
+    writeFileSync('shared.txt', scenario === 'resolve-wrong' ? 'wrong\n' : `${value}\n`)
+    if (scenario === 'resolve-extra') writeFileSync('unrelated.txt', 'oops\n')
+  }
+  console.log('BRANCH_REVIEW_RESOLVED')
+} else if (scenario === 'split') {
   git('reset', '--soft', 'HEAD~1')
   git('reset', '--quiet')
   git('add', 'calc.js')
@@ -93,7 +136,14 @@ if (scenario === 'split') {
   writeFileSync('calc.js', `${current}// comment-applied\n`, 'utf8')
   git('add', 'calc.js')
   const firstId = ids[0] ?? 'UNKNOWN'
-  git('commit', '--quiet', '-m', `fix(review): Apply comment\n\nApplies review comment ${firstId}.`)
+  const target = prompt.match(/on commit ([a-f0-9]+)/)[1]
+  git(
+    'commit',
+    '--quiet',
+    `--fixup=${target}`,
+    '-m',
+    `Applies review comment ${firstId}.\nReview-Target: ${target}`,
+  )
   report({
     comments: allComments('applied', 'Added fix commit on top of HEAD.'),
     commits: [],

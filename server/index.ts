@@ -415,14 +415,19 @@ app.patch(
   asyncHandler(async (req, res) => {
     const repoPath = await resolveRepo(req)
     const config = await readConfigForWrite(req, repoPath)
+    const commentId = String(req.params.id)
     const file = await updateComment(
       repoPath,
       config.reviewBranch,
       config.baseBranch,
-      String(req.params.id),
+      commentId,
       req.body,
     )
-    if (req.body?.dispatched === true) {
+    const updatedComment = file.comments.find((c) => c.id === commentId)
+    if (
+      req.body?.dispatched === true ||
+      (req.body?.body !== undefined && updatedComment?.dispatched === true)
+    ) {
       kickApplyForRepo(repoPath)
     }
     res.json(file)

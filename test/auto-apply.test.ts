@@ -71,6 +71,39 @@ async function readOne(fixture: Fixture, id: string) {
 }
 
 describe('tickRepo', () => {
+  test('when a fixup has commit guidance then auto apply and resend leave it for cleanup', async (t) => {
+    const fixture = await createFixtureRepo()
+    t.after(fixture.cleanup)
+    const { repoPath, reviewSha } = fixture
+    await git(repoPath, ['commit', '--allow-empty', `--fixup=${reviewSha}`])
+    const head = await git(repoPath, ['rev-parse', 'HEAD'])
+    await writeConfig(repoPath, {
+      baseBranch: 'main',
+      reviewBranch: 'feat/sum',
+      autoApply: true,
+      autoApplyDriver: 'cursor',
+    })
+    const file = await addComment(repoPath, 'feat/sum', 'main', {
+      kind: 'commit',
+      commitSha: head.trim(),
+      body: 'Split this fixup.',
+    })
+    const id = file.comments[0]!.id
+    const bin = await createFakeBin({ 'cursor-agent': 'echo ALREADY_APPLIED' })
+    t.after(bin.cleanup)
+
+    await addCommentReply(repoPath, 'feat/sum', 'main', id, { body: 'Fold by owner.' })
+    await updateComment(repoPath, 'feat/sum', 'main', id, { dispatched: true })
+    await withEnv({ PATH: `${bin.dir}:${process.env.PATH}` }, () => tickRepo(repoPath))
+
+    const comment = await readOne(fixture, id)
+    assert.equal(file.comments[0]?.dispatched, undefined)
+    assert.equal(comment.resolved, undefined)
+    assert.equal(comment.dispatched, undefined)
+    assert.equal(comment.applyError, undefined)
+    assert.equal(comment.replies?.length, 1)
+  })
+
   test('when the cursor cli edits a file then the change lands on the review branch and the comment resolves', async () => {
     const fixture = await createFixtureRepo()
     const bin = await createFakeBin({
@@ -92,7 +125,7 @@ describe('tickRepo', () => {
       assert.equal(comment.replies?.length, 1)
       assert.equal(comment.replies?.[0]?.role, 'agent')
       assert.equal(comment.replies?.[0]?.body, `Applied in commit ${shortSha}.`)
-      assert.match(tipSubject, /^fix\(review\): Rename sum to total/)
+      assert.equal(tipSubject, 'fixup! Sum item values instead of counting')
       assert.match(tipSource, /applied by the agent/)
     } finally {
       await bin.cleanup()
@@ -284,6 +317,90 @@ describe('tickRepo', () => {
       assert.equal(comment.replies?.[0]?.body, 'Changes are already present on the branch.')
       assert.equal(tipSubject, 'fix(review): Apply named handlers across branch')
       assert.equal(statusAfter, '')
+    } finally {
+      await bin.cleanup()
+      await fixture.cleanup()
+    }
+  })
+
+  test('when the agent replies ALREADY_APPLIED without file edits then the comment resolves without a commit', async () => {
+    const fixture = await createFixtureRepo()
+    const bin = await createFakeBin({ 'cursor-agent': 'echo ALREADY_APPLIED' })
+    try {
+      const id = await seedSentComment(
+        fixture,
+        { autoApplyDriver: 'cursor' },
+        'Rename sum to total',
+      )
+
+      await withEnv({ ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}` }, () =>
+        tickRepo(fixture.repoPath),
+      )
+
+      const comment = await readOne(fixture, id)
+      const tipAfter = (await git(fixture.repoPath, ['rev-parse', 'feat/sum'])).trim()
+      assert.equal(tipAfter, fixture.reviewSha)
+      assert.equal(comment.resolved, true)
+      assert.equal(comment.applyError, undefined)
+      assert.equal(comment.applyCommitSha, undefined)
+      assert.equal(comment.dispatched, undefined)
+      assert.equal(comment.replies?.length, 1)
+      assert.equal(comment.replies?.[0]?.body, 'Changes are already present on the branch.')
+    } finally {
+      await bin.cleanup()
+      await fixture.cleanup()
+    }
+  })
+
+  test('when the agent exits cleanly with text and no file changes then the error includes the bounded agent response', async () => {
+    const fixture = await createFixtureRepo()
+    const longNote = 'A'.repeat(450)
+    const bin = await createFakeBin({ 'cursor-agent': `echo "${longNote}"` })
+    try {
+      const id = await seedSentComment(
+        fixture,
+        { autoApplyDriver: 'cursor' },
+        'Rename sum to total',
+      )
+
+      await withEnv({ ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}` }, () =>
+        tickRepo(fixture.repoPath),
+      )
+
+      const comment = await readOne(fixture, id)
+      const tipAfter = (await git(fixture.repoPath, ['rev-parse', 'feat/sum'])).trim()
+      const expectedPrefix = `The agent made no file changes. Agent response: ${'A'.repeat(397)}...`
+      assert.equal(tipAfter, fixture.reviewSha)
+      assert.equal(comment.resolved, undefined)
+      assert.equal(comment.dispatched, undefined)
+      assert.equal(comment.applyError, expectedPrefix)
+    } finally {
+      await bin.cleanup()
+      await fixture.cleanup()
+    }
+  })
+
+  test('when the agent exits cleanly with empty output and no file changes then the error gives the fallback guidance', async () => {
+    const fixture = await createFixtureRepo()
+    const bin = await createFakeBin({ 'cursor-agent': 'exit 0' })
+    try {
+      const id = await seedSentComment(
+        fixture,
+        { autoApplyDriver: 'cursor' },
+        'Rename sum to total',
+      )
+
+      await withEnv({ ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}` }, () =>
+        tickRepo(fixture.repoPath),
+      )
+
+      const comment = await readOne(fixture, id)
+      assert.equal(comment.resolved, undefined)
+      assert.equal(comment.dispatched, undefined)
+      assert.equal(
+        comment.applyError,
+        'The agent made no file changes. Review the comment and retry, or apply the change locally.',
+      )
     } finally {
       await bin.cleanup()
       await fixture.cleanup()

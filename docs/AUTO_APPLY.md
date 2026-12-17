@@ -37,7 +37,7 @@ Then start the app, open the repo, and pick an agent next to **Auto apply commen
 3. The server makes an isolated git worktree at `.branch-review/worktrees/auto-apply`. Your own working tree is never touched.
 4. The server runs the agent CLI in that worktree. A change request runs in edit mode. A question runs in read-only ask mode.
 5. Both modes get the commit SHA, subject, body, and the relevant diff in the prompt (line hunk, whole-file diff, or full commit diff). Ask mode must not rely on shell tools to rediscover that context.
-6. For a change request, the server commits `fix(review): ...` and cherry-picks the commit onto the review branch. The comment resolves.
+6. For a change request, the server runs `git commit --fixup=<reviewed SHA>` and cherry-picks the commit onto the review branch. The comment resolves.
 7. For a question, the agent answer is added as a reply in the comment thread.
 
 The server uses these flags:
@@ -57,19 +57,19 @@ The sparkle and auto-apply only add new commits. If an agent changes history in 
 
 ## The "Apply comments" button
 
-The button shows only when **Auto apply comments with** is off.
+Apply comments adds fixups for code changes. To guide regrouping, leave a commit comment on a `fixup!` or `fix(review):` commit. For example, “Fold this into abc1234” or “Split this commit and fold its pieces into the appropriate parents.” Auto-apply and Apply comments leave these instructions open. Use file or line comments for code edits.
 
-One click applies all feedback on the review branch. You can leave any comment at the commit level, for example "split this into one commit per route" or "combine this with the next commit". Any instruction you could give an agent in chat works.
-
-1. **Gather.** The server collects every open comment (commit, file and line), saved commit message edits, and the commit list.
-2. **Plan and apply.** One agent run gets all of it and picks an order that satisfies all comments. It works in a scratch worktree on branch `branch-review/plan`. Your review branch does not move.
+1. **Gather.** The server collects every open comment (commit, file and line) and the commit list.
+2. **Plan and apply.** The agent works in a scratch worktree on branch `branch-review/plan`. It uses `git commit --fixup` and records the comment ID and reviewed SHA for each change.
 3. **Conflicts.** If two or more comments cannot all be satisfied, nothing is applied. Each conflicting comment gets an agent reply that says why and names the other comments. The error banner lists them too.
 4. **Checks and publish.** If no comment conflicts, the server checks that no rebase is left in progress, the tree is clean, and the branch is still built on the base. Then it saves the old tip under `refs/branch-review/backup/<branch>/<time>` and moves the review branch. To undo, run `git branch -f <branch> <backup ref>`. The server never pushes.
-5. **Fold and reword.** The server folds each `fix(review):` commit into the commit it belongs to, and writes saved commit message edits. When one fix touches files that only apply onto later commits (for example a rename that also updates call sites), the server splits that fix by path before the rebase so the fold does not conflict.
+5. **Clean up commits.** When only regroup instructions remain, the agent prepares one fixup per owner. Pieces can include separate edits in the same file. The server checks that each owner is an earlier non-fixup commit and that the pieces reproduce the original fixup. It runs `git rebase -i --autosquash` and applies saved commit messages. Fixups without guidance keep their original targets.
 
-Comments, reviewed marks and message edits follow their commits. A commit with the same change keeps its marks. A commit that the agent split, combined or rewrote loses its reviewed mark. If the agent rewrote a commit that had a saved message edit, the edit is dropped and the app tells you. The agent is told about message edits and applies them when it rewrites that commit.
+If the agent cannot identify the owners or the checks fail, the instructions stay open. Give the agent specific owner SHAs in a reply and try again. After a split, the thread follows the first owner and the reply lists all owners. Review the intermediate commits to check the grouping.
 
-A question gets an agent reply and resolves, with no change to the branch. The server trusts the agent to report conflicts. It checks the git state, not whether a split matches what you meant, so review the result and use the backup ref if you disagree.
+If Git reports unmerged files, the configured agent can edit only those files in the scratch worktree. The server stages the resolution and continues the rebase. It stops if the conflict remains, the agent changes other files, or the final tree differs from the original. Comments and reviewed marks follow the rewritten commits.
+
+A question gets an agent reply and resolves, with no change to the branch. Review intermediate commits after conflict resolution. The final tree check cannot verify the intent of each intermediate change.
 
 Apply comments needs Cursor Agent or Claude Code. With Claude Code, the server allows file edits and `git` commands only.
 

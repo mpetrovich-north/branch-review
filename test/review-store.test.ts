@@ -232,3 +232,110 @@ describe('readLayersConfig', () => {
     assert.equal(layers, null)
   })
 })
+
+describe('updateComment body with auto apply', () => {
+  test('when a comment body is edited with auto apply on and no delay then it reopens and dispatches again', async () => {
+    const fixture = await createFixtureRepo()
+    try {
+      await writeConfig(fixture.repoPath, {
+        baseBranch: 'main',
+        reviewBranch: 'feat/sum',
+        autoApply: true,
+        autoApplyDelaySeconds: 0,
+      })
+      const createdFile = await addComment(fixture.repoPath, 'feat/sum', 'main', {
+        kind: 'line',
+        commitSha: fixture.reviewSha,
+        path: 'calc.js',
+        line: 4,
+        lineType: 'added',
+        body: 'Original body',
+      })
+      const commentId = createdFile.comments.at(-1)?.id
+      assert.ok(commentId)
+      await updateComment(fixture.repoPath, 'feat/sum', 'main', commentId, { resolved: true })
+
+      const updatedFile = await updateComment(fixture.repoPath, 'feat/sum', 'main', commentId, {
+        body: 'Edited body',
+      })
+
+      const updated = updatedFile.comments.find((c) => c.id === commentId)
+      assert.equal(updated?.body, 'Edited body')
+      assert.equal(updated?.resolved, undefined)
+      assert.equal(updated?.dispatched, true)
+      assert.ok(updated?.dispatchedAt)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  test('when a comment body is edited with auto apply on and a delay then it reopens and schedules auto apply', async () => {
+    const fixture = await createFixtureRepo()
+    try {
+      await writeConfig(fixture.repoPath, {
+        baseBranch: 'main',
+        reviewBranch: 'feat/sum',
+        autoApply: true,
+        autoApplyDelaySeconds: 15,
+      })
+      const createdFile = await addComment(fixture.repoPath, 'feat/sum', 'main', {
+        kind: 'line',
+        commitSha: fixture.reviewSha,
+        path: 'calc.js',
+        line: 4,
+        lineType: 'added',
+        body: 'Original body',
+      })
+      const commentId = createdFile.comments.at(-1)?.id
+      assert.ok(commentId)
+      await updateComment(fixture.repoPath, 'feat/sum', 'main', commentId, {
+        dispatched: true,
+        resolved: true,
+      })
+
+      const updatedFile = await updateComment(fixture.repoPath, 'feat/sum', 'main', commentId, {
+        body: 'Edited body',
+      })
+
+      const updated = updatedFile.comments.find((c) => c.id === commentId)
+      assert.equal(updated?.body, 'Edited body')
+      assert.equal(updated?.resolved, undefined)
+      assert.equal(updated?.dispatched, undefined)
+      assert.ok(updated?.autoApplyDueAt)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  test('when a comment body is edited with auto apply off then it does not dispatch the comment', async () => {
+    const fixture = await createFixtureRepo()
+    try {
+      await writeConfig(fixture.repoPath, {
+        baseBranch: 'main',
+        reviewBranch: 'feat/sum',
+        autoApply: false,
+      })
+      const createdFile = await addComment(fixture.repoPath, 'feat/sum', 'main', {
+        kind: 'line',
+        commitSha: fixture.reviewSha,
+        path: 'calc.js',
+        line: 4,
+        lineType: 'added',
+        body: 'Original body',
+      })
+      const commentId = createdFile.comments.at(-1)?.id
+      assert.ok(commentId)
+
+      const updatedFile = await updateComment(fixture.repoPath, 'feat/sum', 'main', commentId, {
+        body: 'Edited body',
+      })
+
+      const updated = updatedFile.comments.find((c) => c.id === commentId)
+      assert.equal(updated?.body, 'Edited body')
+      assert.equal(updated?.dispatched, undefined)
+      assert.equal(updated?.autoApplyDueAt, undefined)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+})

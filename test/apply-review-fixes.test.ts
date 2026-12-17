@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { applyReviewFixes } from '../server/apply/cleanup-commits.js'
 import {
   addComment,
@@ -61,6 +61,102 @@ async function commitSubjects(fixture: Fixture): Promise<string[]> {
 }
 
 describe('applyReviewFixes', () => {
+  test('when guidance splits a fixup in one file then each hunk goes to its owner', async (t) => {
+    const { repoPath, original, fix, second, fixture } = await buildRegroupFixture(t)
+    await addComment(repoPath, 'feat/sum', 'main', {
+      kind: 'commit',
+      commitSha: fix,
+      body: 'Split this commit and fold its pieces into the appropriate parents.',
+    })
+    await upsertMessageEdit(repoPath, 'feat/sum', 'main', second, { subject: 'Second owner' })
+    await mutateComments(repoPath, 'feat/sum', 'main', (file) => {
+      file.reviewedShas = [fixture.reviewSha, second, fix]
+    })
+    const env = agentEnv('regroup-split')
+
+    const result = await applyReviewFixes(repoPath, { mode: 'cleanup', env })
+
+    const firstFile = await git(repoPath, ['show', 'HEAD~1:calc.js'])
+    const finalFile = await git(repoPath, ['show', 'HEAD:calc.js'])
+    const trees = await git(repoPath, ['rev-parse', `${fix}^{tree}`, 'HEAD^{tree}'])
+    const [before, after] = trees.trim().split('\n')
+    const first = await git(repoPath, ['rev-parse', 'HEAD~1'])
+    const backup = await git(repoPath, ['rev-parse', result.backupRef!])
+    const file = await readComments(repoPath, 'feat/sum', 'main')
+    const subject = await git(repoPath, ['show', '-s', '--format=%s', 'HEAD'])
+    assert.equal(firstFile, `// sum fixed\n${original}`)
+    assert.equal(finalFile, `// sum fixed\n${original}// second fixed\n`)
+    assert.equal(before, after)
+    assert.equal(backup.trim(), fix)
+    assert.equal(subject.trim(), 'Second owner')
+    assert.deepEqual(file.messageEdits, {})
+    assert.equal(result.commentsApplied, 1)
+    assert.equal(result.folded, 1)
+    assert.equal(file.comments[0]?.resolved, true)
+    assert.equal(file.comments[0]?.commitSha, first.trim())
+    assert.deepEqual(file.reviewedShas, [first.trim(), result.headSha])
+    assert.equal(
+      file.comments[0]?.replies?.[0]?.body,
+      `Folded into ${first.slice(0, 10)}, ${result.headSha.slice(0, 10)}.`,
+    )
+  })
+
+  test('when a fixup comment selects a different owner then it overrides the recorded target', async (t) => {
+    const { repoPath, original, fix, second } = await buildRegroupFixture(t)
+    await addComment(repoPath, 'feat/sum', 'main', {
+      kind: 'commit',
+      commitSha: fix,
+      body: `Fold all of this into ${second.slice(0, 10)}.`,
+    })
+
+    const result = await applyReviewFixes(repoPath, { env: agentEnv('regroup-redirect') })
+
+    const first = await git(repoPath, ['show', 'HEAD~1:calc.js'])
+    const file = await readComments(repoPath, 'feat/sum', 'main')
+    assert.equal(first, original)
+    assert.equal(file.comments[0]?.commitSha, result.headSha)
+    assert.equal(file.comments[0]?.resolved, true)
+  })
+
+  test('when normal comments and guidance coexist then apply comments leaves guidance open', async (t) => {
+    const { repoPath, fix, fixture } = await buildRegroupFixture(t)
+    await addComment(repoPath, 'feat/sum', 'main', {
+      kind: 'commit',
+      commitSha: fix,
+      body: 'Split this into the appropriate parents.',
+    })
+    await addCommitComment(fixture, 'Why sum instead of count?')
+
+    const result = await applyReviewFixes(repoPath, { mode: 'comments', env: agentEnv('answer') })
+
+    const file = await readComments(repoPath, 'feat/sum', 'main')
+    assert.equal(result.headSha, fix)
+    assert.equal(result.commentsAnswered, 1)
+    assert.equal(file.comments[0]?.resolved, undefined)
+    assert.equal(file.comments[1]?.resolved, true)
+  })
+
+  for (const [scenario, reason, expected] of [
+    ['regroup-incomplete', 'omits a hunk', /do not reproduce/],
+    ['regroup-redirect', 'ignores the split', /did not split/],
+    ['regroup-wrong', 'selects the wrong owner', /Cannot confirm requested owner/],
+    ['answer', 'answers without acting', /incomplete/],
+  ] as const) {
+    test(`when the regroup agent ${reason} then the fixup and guidance remain`, async (t) => {
+      const { repoPath, fix, second } = await buildRegroupFixture(t)
+      const body = scenario === 'regroup-wrong' ? `Fold into ${second}` : 'Split this fixup.'
+      await addComment(repoPath, 'feat/sum', 'main', { kind: 'commit', commitSha: fix, body })
+
+      await assert.rejects(applyReviewFixes(repoPath, { env: agentEnv(scenario) }), expected)
+
+      const head = await git(repoPath, ['rev-parse', 'HEAD'])
+      const file = await readComments(repoPath, 'feat/sum', 'main')
+      assert.equal(head.trim(), fix)
+      assert.equal(file.comments[0]?.resolved, undefined)
+      assert.equal(file.comments[0]?.applyingAt, undefined)
+    })
+  }
+
   test('when the only change is a saved commit message edit then the message is rewritten and no agent runs', async () => {
     const fixture = await createFixtureRepo()
     try {
@@ -97,7 +193,7 @@ describe('applyReviewFixes', () => {
       const headSha = await tip(fixture)
       assert.deepEqual(subjects, [
         'Sum item values instead of counting',
-        'fix(review): Apply comment',
+        'fixup! Sum item values instead of counting',
       ])
       assert.equal(backupSha, fixture.reviewSha)
       assert.equal(result.commentsApplied, 1)
@@ -151,7 +247,7 @@ describe('applyReviewFixes', () => {
       const subjects = await commitSubjects(fixture)
       assert.deepEqual(subjects, [
         'Sum item values instead of counting',
-        'fix(review): Apply comment',
+        'fixup! Sum item values instead of counting',
       ])
     } finally {
       await fixture.cleanup()
@@ -244,7 +340,7 @@ describe('applyReviewFixes', () => {
       assert.deepEqual(subjectsAfterStage1, [
         'Sum item values instead of counting',
         'fixup! Sum item values instead of counting',
-        'fix(review): Apply comment',
+        'fixup! Sum item values instead of counting',
       ])
       assert.equal(commentAfterStage1?.resolved, true)
       assert.deepEqual(fileAfterStage1.messageEdits?.[fixture.reviewSha], {
@@ -342,7 +438,7 @@ describe('applyReviewFixes', () => {
     }
   })
 
-  test('when a review fix renames across commits then fold splits by path and does not conflict', async () => {
+  test('when a legacy review fix changes a later file then the agent resolves the conflict at the reviewed commit', async () => {
     const repoPath = await mkdtemp(path.join(tmpdir(), 'branch-review-fold-'))
     try {
       await git(repoPath, ['init', '--quiet', '--initial-branch=main'])
@@ -363,7 +459,6 @@ describe('applyReviewFixes', () => {
       )
       await git(repoPath, ['add', '-A'])
       await git(repoPath, ['commit', '--quiet', '-m', 'add manager'])
-      const commit2 = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
 
       await writeConfig(repoPath, {
         baseBranch: 'main',
@@ -402,7 +497,7 @@ describe('applyReviewFixes', () => {
         comment.applyCommitSha = fixSha
       })
 
-      const env = agentEnv('no-report')
+      const env = agentEnv('resolve-rename')
       const result = await applyReviewFixes(repoPath, { env })
 
       const subjects = (
@@ -452,48 +547,134 @@ describe('applyReviewFixes', () => {
     }
   })
 
-  test('when a git fixup commit conflicts during rebase then nothing is applied and the review branch stays at its original tip', async () => {
-    const repoPath = await mkdtemp(path.join(tmpdir(), 'branch-review-fixup-conflict-'))
+  test('when duplicate subjects and fixes share a file then each commit receives only its reviewed change', async () => {
+    const fixture = await createFixtureRepo()
+    const { repoPath, reviewSha } = fixture
     try {
-      await git(repoPath, ['init', '--quiet', '--initial-branch=main'])
-      await writeFile(path.join(repoPath, 'shared.txt'), 'line-0\n', 'utf8')
-      await git(repoPath, ['add', '-A'])
-      await git(repoPath, ['commit', '--quiet', '-m', 'base'])
-
-      await git(repoPath, ['checkout', '--quiet', '-b', 'feat/conflict'])
-      await writeFile(path.join(repoPath, 'shared.txt'), 'line-1\n', 'utf8')
-      await git(repoPath, ['add', '-A'])
-      await git(repoPath, ['commit', '--quiet', '-m', 'feat: first edit'])
-
-      await writeFile(path.join(repoPath, 'shared.txt'), 'line-2\n', 'utf8')
-      await git(repoPath, ['add', '-A'])
-      await git(repoPath, ['commit', '--quiet', '-m', 'feat: second edit'])
-
-      await writeFile(path.join(repoPath, 'shared.txt'), 'line-3\n', 'utf8')
-      await git(repoPath, ['add', '-A'])
-      await git(repoPath, ['commit', '--quiet', '-m', 'fixup! feat: first edit'])
-      const tipBefore = (await git(repoPath, ['rev-parse', 'feat/conflict'])).trim()
-
-      await writeConfig(repoPath, {
-        baseBranch: 'main',
-        reviewBranch: 'feat/conflict',
-        autoApplyDriver: 'cursor',
+      await configure(fixture)
+      const calc = path.join(repoPath, 'calc.js')
+      const original = await git(repoPath, ['show', 'HEAD:calc.js'])
+      await writeFile(calc, `${original}// second\n`)
+      await git(repoPath, ['commit', '-am', 'Sum item values instead of counting'])
+      const second = await tip(fixture)
+      await writeFile(calc, `// first fixed\n${original}// second\n`)
+      await git(repoPath, [
+        'commit',
+        '-a',
+        `--fixup=${reviewSha}`,
+        '-m',
+        `Review-Target: ${reviewSha}`,
+      ])
+      await writeFile(calc, `// first fixed\n${original}// second fixed\n`)
+      await git(repoPath, ['commit', '-a', `--fixup=${second}`, '-m', `Review-Target: ${second}`])
+      const oldTip = await tip(fixture)
+      await upsertMessageEdit(repoPath, 'feat/sum', 'main', second, { subject: 'Second' })
+      await mutateComments(repoPath, 'feat/sum', 'main', (file) => {
+        file.reviewedShas = [reviewSha, second, oldTip]
       })
 
-      const env = agentEnv('no-report')
+      const result = await applyReviewFixes(repoPath, { env: agentEnv('no-report') })
+
+      const firstCalc = await git(repoPath, ['show', 'HEAD~1:calc.js'])
+      const lastCalc = await git(repoPath, ['show', 'HEAD:calc.js'])
+      const backup = await git(repoPath, ['rev-parse', result.backupRef!])
+      const first = await git(repoPath, ['rev-parse', 'HEAD~1'])
+      const file = await readComments(repoPath, 'feat/sum', 'main')
+      const subjects = await commitSubjects(fixture)
+      assert.equal(firstCalc, `// first fixed\n${original}`)
+      assert.equal(lastCalc, `// first fixed\n${original}// second fixed\n`)
+      assert.equal(backup.trim(), oldTip)
+      assert.deepEqual(subjects, ['Sum item values instead of counting', 'Second'])
+      assert.deepEqual(file.reviewedShas, [first.trim(), result.headSha])
+      assert.deepEqual(file.messageEdits, {})
+      assert.equal(result.folded, 2)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  test('when edits overlap then the agent resolves both the fixup and the later replay', async (t) => {
+    const { repoPath } = await buildConflictFixture(t)
+
+    const result = await applyReviewFixes(repoPath, { env: agentEnv('resolve-overlap') })
+
+    const first = await git(repoPath, ['show', 'HEAD~1:shared.txt'])
+    const second = await git(repoPath, ['show', 'HEAD:shared.txt'])
+    assert.equal(first, 'line-1-fixed\n')
+    assert.equal(second, 'line-3\n')
+    assert.equal(result.folded, 1)
+  })
+
+  for (const [scenario, reason, expected] of [
+    ['no-report', 'does not confirm resolution', /did not safely resolve/],
+    ['resolve-markers', 'leaves conflict markers', /git .*diff --cached --check/],
+    ['resolve-extra', 'writes an unrelated file', /unrelated changes/],
+    ['resolve-wrong', 'changes the final tree', /final tree differs/],
+  ] as const) {
+    test(`when the agent ${reason} then cleanup keeps the original tip`, async (t) => {
+      const { repoPath, tipBefore } = await buildConflictFixture(t)
+      const env = agentEnv(scenario)
+
       await assert.rejects(
-        () => applyReviewFixes(repoPath, { env, mode: 'cleanup' }),
+        applyReviewFixes(repoPath, { env }),
         (error: Error & { status?: number }) => {
           assert.match(error.message, /Nothing was applied/)
+          assert.match(error.message, expected)
           assert.equal(error.status, 409)
           return true
         },
       )
 
-      const tipAfter = (await git(repoPath, ['rev-parse', 'feat/conflict'])).trim()
+      const tipAfter = await git(repoPath, ['rev-parse', 'feat/conflict'])
       assert.equal(tipAfter, tipBefore)
-    } finally {
-      await rm(repoPath, { recursive: true, force: true })
-    }
-  })
+    })
+  }
 })
+
+async function buildRegroupFixture(t: TestContext) {
+  const fixture = await createFixtureRepo()
+  t.after(fixture.cleanup)
+  await configure(fixture)
+  const { repoPath, reviewSha } = fixture
+  const calc = path.join(repoPath, 'calc.js')
+  const original = await git(repoPath, ['show', 'HEAD:calc.js'])
+  await writeFile(calc, `${original}// second\n`)
+  await git(repoPath, ['commit', '-am', 'Add second'])
+  const second = await tip(fixture)
+  await writeFile(calc, `// sum fixed\n${original}// second fixed\n`)
+  const message = `Applies review comment C1.\nReview-Target: ${reviewSha}`
+  await git(repoPath, ['commit', '-a', `--fixup=${reviewSha}`, '-m', message])
+  const fix = await tip(fixture)
+  return { fixture, repoPath, original, second, fix }
+}
+
+async function buildConflictFixture(t: TestContext) {
+  const repoPath = await mkdtemp(path.join(tmpdir(), 'branch-review-fixup-conflict-'))
+  t.after(() => rm(repoPath, { recursive: true, force: true }))
+  await git(repoPath, ['init', '--quiet', '--initial-branch=main'])
+  await writeFile(path.join(repoPath, 'shared.txt'), 'line-0\n', 'utf8')
+  await git(repoPath, ['add', '-A'])
+  await git(repoPath, ['commit', '--quiet', '-m', 'base'])
+
+  await git(repoPath, ['checkout', '--quiet', '-b', 'feat/conflict'])
+  await writeFile(path.join(repoPath, 'shared.txt'), 'line-1\n', 'utf8')
+  await git(repoPath, ['add', '-A'])
+  await git(repoPath, ['commit', '--quiet', '-m', 'feat: first edit'])
+
+  await writeFile(path.join(repoPath, 'shared.txt'), 'line-2\n', 'utf8')
+  await git(repoPath, ['add', '-A'])
+  await git(repoPath, ['commit', '--quiet', '-m', 'feat: second edit'])
+
+  await writeFile(path.join(repoPath, 'shared.txt'), 'line-3\n', 'utf8')
+  await git(repoPath, ['add', '-A'])
+  await git(repoPath, ['commit', '--quiet', '-m', 'fixup! feat: first edit'])
+  const tipBefore = await git(repoPath, ['rev-parse', 'feat/conflict'])
+
+  await writeConfig(repoPath, {
+    baseBranch: 'main',
+    reviewBranch: 'feat/conflict',
+    autoApplyDriver: 'cursor',
+  })
+
+  return { repoPath, tipBefore }
+}

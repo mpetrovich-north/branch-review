@@ -13,9 +13,9 @@ import {
   type CommitSummary,
 } from '../git.js'
 import { isConfigReady, mutateComments, readComments, readConfig } from '../review-store.js'
-import type { ApplyDriver, Comment, CommentsFile, MessageEdit } from '../schema.js'
+import type { Comment, CommentsFile, MessageEdit } from '../schema.js'
 import { resolveApplyDriver } from './doctor.js'
-import { runApplyDriver } from './driver.js'
+import { runApplyDriver, type ApplyDriver } from './driver.js'
 import { questionThreadMessages } from './question-prompt.js'
 import { reanchorLineCommentsOnCommits } from './reanchor-line-comments.js'
 import { ensurePlanWorktree } from './worktree.js'
@@ -92,15 +92,18 @@ export type PlanPromptInput = {
   comments: Comment[]
   messageEdits: Record<string, MessageEdit>
   additiveOnly?: boolean
+  regroupFixups?: boolean
 }
 
 /** Builds the one prompt that carries all open feedback to the agent. */
 export function buildPlanPrompt(input: PlanPromptInput): string {
   const additiveOnly = input.additiveOnly === true
   const lines: string[] = [
-    additiveOnly
-      ? 'You are applying ALL open code review comments for one git branch by adding new commits on top of HEAD.'
-      : 'You are applying ALL open code review feedback for one git branch, in one pass.',
+    input.regroupFixups
+      ? 'Plan how to regroup the commented fixup commits. Prepare detached fixup pieces only.'
+      : additiveOnly
+        ? 'You are applying ALL open code review comments for one git branch by adding new commits on top of HEAD.'
+        : 'You are applying ALL open code review feedback for one git branch, in one pass.',
     `You are in a scratch git worktree on branch "branch-review/plan". It starts at the tip of "${input.reviewBranch}".`,
     `The base branch is "${input.baseBranch}". Only commits in ${input.baseBranch}..HEAD may change. Never commit onto the base branch.`,
     '',
@@ -127,13 +130,25 @@ export function buildPlanPrompt(input: PlanPromptInput): string {
     }
   }
 
-  if (additiveOnly) {
+  if (input.regroupFixups) {
+    lines.push(
+      '',
+      'Use the latest reviewer instructions in each thread. Inspect git show, log and blame to identify the owning commits, including separate hunks in the same file.',
+      'For each commented fixup F, use git switch --detach F^ then git restore --source=F --worktree -- .',
+      'Stage only the changes for one owner at a time. Use partial staging or edit the file to the intermediate version. Keep the exact original changes.',
+      'For each piece run git commit --fixup=<owner> -m "Review-Target: <owner>" with the full original SHA of an earlier non-fixup branch commit. Record each new SHA in creation order.',
+      'For a redirect use one piece. For a split create separate pieces for distinct owners. The final piece must have the exact tree of F.',
+      'After each group return to branch-review/plan with git switch branch-review/plan. Do not move any branch, rebase, change unrelated commits, push or skip hooks.',
+      'Report one commits entry per commented fixup: old = F, new = ordered full detached piece SHAs. Report each comment as applied only if fully satisfied.',
+      'For ambiguous, conflicting or unsupported requests report conflict with an explanation. Never guess, answer instead, or silently use the default target.',
+    )
+  } else if (additiveOnly) {
     lines.push(
       '',
       '--- Rules ---',
       '1. Read all comments before you change anything. Apply all open comments by adding new commits on top of HEAD.',
       '2. You may edit files and create new commits with git commit. Never rewrite, amend, rebase, reset, reorder, split, combine, or drop existing commits. Every existing commit up to the starting HEAD must remain an untouched ancestor of the final HEAD.',
-      '3. For each code fix, add a new commit on top of HEAD (for example "fix(review): <short summary>" with a body line "Applies review comment <comment id>.", or "fixup! <target commit subject>"). Do NOT squash existing fixup commits and do NOT edit commit messages.',
+      '3. For each code fix, use git commit --fixup=<full reviewed commit SHA> -m "Applies review comment <comment id>." -m "Review-Target: <full reviewed commit SHA>". Use the SHA listed for that comment. Never combine fixes for different commits or squash existing fixups.',
       '4. A comment that is a question needs an answer in "summary" and no code change.',
       '5. Never push. Never touch other branches or remotes. Never use --no-verify. If a hook fails, fix the cause and retry.',
       '6. If any comment cannot be applied cleanly by adding a new commit (for example it conflicts with another comment or asks to rewrite/split/combine/reorder/drop commits), mark it "conflict", explain why in "summary", and name any conflicting comments in "conflictsWith". Then stop. The tool throws away all your work when any comment conflicts.',
@@ -162,7 +177,9 @@ export function buildPlanPrompt(input: PlanPromptInput): string {
     PLAN_REPORT_END,
     '',
     'Every comment id above must appear exactly once in "comments".',
-    '"commits" lists each old commit that changed (split, combined, reordered or rewritten) with the full SHAs of the new commits that now carry its change. Leave out commits that did not change.',
+    input.regroupFixups
+      ? 'Include only commented fixups and their detached pieces in "commits".'
+      : '"commits" lists each old commit that changed (split, combined, reordered or rewritten) with the full SHAs of the new commits that now carry its change. Leave out commits that did not change.',
   )
   return lines.join('\n')
 }
@@ -577,6 +594,7 @@ export async function runPlanInWorktree(input: {
   openComments: Comment[]
   messageEdits: Record<string, MessageEdit>
   additiveOnly?: boolean
+  regroupFixups?: boolean
   autoApplyDriver?: ApplyDriver
   autoApplyModel?: string
   env?: NodeJS.ProcessEnv
@@ -596,6 +614,7 @@ export async function runPlanInWorktree(input: {
       comments: input.openComments,
       messageEdits: additiveOnly ? {} : input.messageEdits,
       additiveOnly,
+      regroupFixups: input.regroupFixups,
     })
     const output = await runApplyDriver(
       driver,
@@ -647,6 +666,18 @@ export async function runPlanInWorktree(input: {
       }
     }
     const newTip = await headSha(input.worktree)
+    if (input.regroupFixups) {
+      const branch = await getCheckedOutBranch(input.worktree)
+      if (
+        branch !== 'branch-review/plan' ||
+        newTip !== tipBefore ||
+        report.comments.some((entry) => entry.status !== 'applied')
+      ) {
+        throw new PlanConflictError(
+          'The regroup plan was incomplete or changed the scratch branch. Nothing was applied.',
+        )
+      }
+    }
     const rewrote = newTip !== tipBefore
     const appliedCount = report.comments.filter((entry) => entry.status === 'applied').length
     const answeredCount = report.comments.length - appliedCount
@@ -655,6 +686,31 @@ export async function runPlanInWorktree(input: {
     let mapping: ShaMapping | null = null
     if (rewrote) {
       commitsAfter = await listCommitsNotInBase(input.worktree, input.baseBranch, newTip)
+      if (additiveOnly) {
+        const existing = new Set(input.commitsBefore.map((commit) => commit.sha))
+        for (const commit of commitsAfter) {
+          if (existing.has(commit.sha)) continue
+          const ids = [...commit.body.matchAll(/Applies review comment ([0-9A-Z]+)/g)]
+          const id = ids[0]?.[1]
+          const target = id && commentsById.get(id)?.commitSha
+          const reviewed = input.commitsBefore.find((entry) => entry.sha === target)
+          const targets = commit.body
+            .split('\n')
+            .filter((line) => line.startsWith('Review-Target:'))
+          if (
+            !reviewed ||
+            commit.isMerge ||
+            ids.length !== 1 ||
+            targets.length !== 1 ||
+            targets[0] !== `Review-Target: ${target}` ||
+            commit.subject !== `fixup! ${reviewed.subject}`
+          ) {
+            throw new PlanConflictError(
+              `Invalid review fixup ${commit.shortSha}. Nothing was applied.`,
+            )
+          }
+        }
+      }
       const oldShas = input.commitsBefore.map((commit) => commit.sha)
       const newShas = commitsAfter.map((commit) => commit.sha)
       const oldPatchIds = await patchIdsFor(input.worktree, oldShas)

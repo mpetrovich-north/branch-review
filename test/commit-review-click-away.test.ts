@@ -9,6 +9,16 @@ type Request = { method: string; path: string; body: Record<string, unknown> | n
 const COMMIT_SHA = 'abc1234'
 
 describe('EditableComment click away', () => {
+  it('when a commit comment guides a fixup then it has no send action or cleanup note', async () => {
+    const comment = buildComment({ body: 'Split by owner' })
+
+    const view = await renderReview({ comments: [comment], subject: 'fixup! Sum' })
+
+    const dispatch = view.container.querySelector('[aria-label="Send to agent"]')
+    assert.equal(dispatch, null)
+    assert.doesNotMatch(view.container.textContent ?? '', /cleaning up commits/i)
+  })
+
   it('when the edited text changed and focus leaves then saves the comment once', async () => {
     const view = await renderReview({ comments: [buildComment({ body: 'original' })] })
     await beginCommentEdit(view)
@@ -352,14 +362,42 @@ describe('EditableCommitText click away for the description', () => {
   })
 })
 
-describe('EditableComment resolved state', () => {
+describe('EditableComment', () => {
+  it('when collapsed then shows only the header and keeps the reply draft for expansion', async () => {
+    const comment = { ...buildCommentWithReply('Existing reply'), applyError: 'Apply failed' }
+    const view = await renderReview({ comments: [comment] })
+    const textarea = view.container.querySelector<HTMLTextAreaElement>(
+      '.comment-reply-compose textarea',
+    )
+    assert.ok(textarea)
+    await typeInto(textarea, 'Unsent reply')
+    const collapse = getButton(view, 'Collapse thread')
+
+    await pressButton(collapse)
+
+    const header = view.container.querySelector('.comment-view > .comment-header:only-child')
+    assert.ok(header)
+    const expand = getButton(view, 'Expand thread')
+    assert.equal(expand.getAttribute('aria-expanded'), 'false')
+
+    await pressButton(expand)
+
+    const draft = view.container.querySelector<HTMLTextAreaElement>(
+      '.comment-reply-compose textarea',
+    )
+    assert.equal(draft?.value, 'Unsent reply')
+    assert.ok(view.container.querySelector('.comment-apply-error'))
+    assert.ok(view.container.querySelector('.comment-replies'))
+    assert.ok(view.container.querySelector('.comment-footer'))
+  })
+
   it('when a resolved comment is expanded then hides the Reopen button and allows replying', async () => {
     const resolvedComment = { ...buildComment({ body: 'original' }), resolved: true }
     const view = await renderReview({ comments: [resolvedComment] })
-    const summaryButton = view.container.querySelector<HTMLButtonElement>('.comment-resolved-summary')
-    assert.ok(summaryButton)
+    const expand = getButton(view, 'Expand thread')
+    assert.ok(view.container.querySelector('.comment-view > .comment-header:only-child'))
 
-    await act(async () => summaryButton.click())
+    await pressButton(expand)
 
     const resolveButtons = view.container.querySelectorAll('.comment-resolve-btn')
     assert.equal(resolveButtons.length, 0)
@@ -437,6 +475,7 @@ type ReviewView = { container: HTMLElement; requests: Request[] }
 
 async function renderReview(options: {
   comments: unknown[]
+  subject?: string
   messageEdit?: { subject?: string; body?: string }
 }): Promise<ReviewView> {
   const requests: Request[] = []
@@ -452,7 +491,7 @@ async function renderReview(options: {
   const commit = {
     sha: COMMIT_SHA,
     shortSha: 'abc1234',
-    subject: 'original subject',
+    subject: options.subject ?? 'original subject',
     body: 'original body',
     authorName: 'Author',
     authorEmail: 'author@example.com',

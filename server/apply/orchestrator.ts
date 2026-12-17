@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { ulid } from 'ulid'
 import { buildCommentContext, formatCommentContextText } from '../../mcp/context.js'
-import { getRepoRoot } from '../git.js'
+import { isFixupCommit } from '../../src/fixup.js'
+import { getCommitMessage, getRepoRoot } from '../git.js'
 import {
   isConfigReady,
   readComments,
@@ -13,10 +14,10 @@ import {
 import type { Comment, ReviewConfig } from '../schema.js'
 import { classifyCommentIntentForApply } from './classify.js'
 import {
+  ALREADY_APPLIED_MARKER,
   buildFixPrompt,
   buildQuestionPrompt,
   HISTORY_REWRITE_MARKER,
-  latestReviewerInstruction,
 } from './question-prompt.js'
 import { resolveApplyDriver } from './doctor.js'
 import { runApplyDriver, type HeadlessDriver } from './driver.js'
@@ -121,9 +122,7 @@ async function hasStagedChanges(worktree: string): Promise<boolean> {
 }
 
 async function commitStaged(worktree: string, comment: Comment): Promise<string | null> {
-  const subjectLine = latestReviewerInstruction(comment).split(/\r?\n/, 1)[0] ?? 'review fix'
-  const short = subjectLine.length > 72 ? `${subjectLine.slice(0, 69)}…` : subjectLine
-  const message = `fix(review): ${short}\n\nApplies review comment ${comment.id}.`
+  const message = `Applies review comment ${comment.id}.\nReview-Target: ${comment.commitSha}`
 
   const maxAttempts = 3
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -134,7 +133,9 @@ async function commitStaged(worktree: string, comment: Comment): Promise<string 
     }
 
     try {
-      await execFileAsync('git', ['commit', '-m', message], { cwd: worktree })
+      await execFileAsync('git', ['commit', `--fixup=${comment.commitSha}`, '-m', message], {
+        cwd: worktree,
+      })
       const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: worktree })
       return stdout.trim()
     } catch (error) {
@@ -238,8 +239,9 @@ async function runOneApply(
     }
 
     const startSha = await worktreeHeadSha(worktree)
+    let agentOutput = ''
     if (!resumeDirtyWorktree) {
-      const agentOutput = await runApplyDriver(
+      agentOutput = await runApplyDriver(
         driver,
         worktree,
         buildFixPrompt(contextText, comment, targetPath(comment)),
@@ -263,15 +265,26 @@ async function runOneApply(
     }
     const worktreeCommitSha = await commitStaged(worktree, comment)
     if (!worktreeCommitSha) {
-      if (await commentChangeAlreadyApplied(worktree, comment)) {
+      const alreadyApplied =
+        agentOutput.includes(ALREADY_APPLIED_MARKER) ||
+        (await commentChangeAlreadyApplied(worktree, comment))
+      if (alreadyApplied) {
         await mutateComments(repoPath, branch, base, (file) => {
           const index = file.comments.findIndex((c) => c.id === commentId)
           if (index === -1) {
             return
           }
           const current = file.comments[index]!
+          const now = new Date().toISOString()
+          const agentReply = {
+            id: ulid(),
+            role: 'agent' as const,
+            body: 'Changes are already present on the branch.',
+            createdAt: now,
+          }
+          current.replies = [...(current.replies ?? []), agentReply]
           current.resolved = true
-          current.resolvedAt = new Date().toISOString()
+          current.resolvedAt = now
           delete current.applyingAt
           delete current.applyError
           delete current.dispatched
@@ -279,9 +292,8 @@ async function runOneApply(
         })
         return
       }
-      throw new Error(
-        'The agent made no file changes. If auto-apply is set up, the driver likely answered in text instead of editing. Take the comment back and try again after a server update, or apply the change locally.',
-      )
+      const noChangesMessage = buildNoFileChangesMessage(agentOutput)
+      throw new Error(noChangesMessage)
     }
 
     const reviewCommitSha = await cherryPickOntoReviewBranch(repoPath, branch, worktreeCommitSha)
@@ -335,6 +347,24 @@ async function runOneApply(
   }
 }
 
+const MAX_AGENT_OUTPUT_CHARS = 400
+
+/** Formats the error shown when the agent exits cleanly without changing any files. */
+function buildNoFileChangesMessage(agentOutput: string): string {
+  const trimmed = agentOutput.trim()
+  if (!trimmed) {
+    const emptyMessage =
+      'The agent made no file changes. Review the comment and retry, or apply the change locally.'
+    return emptyMessage
+  }
+  const bounded =
+    trimmed.length > MAX_AGENT_OUTPUT_CHARS
+      ? `${trimmed.slice(0, MAX_AGENT_OUTPUT_CHARS - 3)}...`
+      : trimmed
+  const outputMessage = `The agent made no file changes. Agent response: ${bounded}`
+  return outputMessage
+}
+
 async function tickRepo(repoPath: string): Promise<void> {
   if (inFlight.has(repoPath)) {
     return
@@ -359,6 +389,18 @@ async function tickRepo(repoPath: string): Promise<void> {
       return
     }
 
+    if (next.kind === 'commit') {
+      const message = await getCommitMessage(repoPath, next.commitSha)
+      if (!message || isFixupCommit(message)) {
+        await mutateComments(repoPath, branch, base, (current) => {
+          const pending = current.comments.find((comment) => comment.id === next.id)
+          if (!pending) return
+          delete pending.dispatched
+          delete pending.dispatchedAt
+        })
+        return
+      }
+    }
     const driver = await resolveApplyDriver(config.autoApplyDriver)
     await runOneApply(repoPath, next.id, driver)
   } finally {

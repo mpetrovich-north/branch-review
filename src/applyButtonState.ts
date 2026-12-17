@@ -1,5 +1,8 @@
 import { hasMessageEdit } from './comments.js'
+import { isFixupCommit } from './fixup.js'
 import type { Comment, CommitSummary, MessageEdit } from './types.js'
+
+export { isFixupCommit }
 
 export type ApplyButtonTone = 'ready' | 'idle' | 'busy' | 'done'
 
@@ -11,10 +14,6 @@ export type ApplyButtonState = {
   tone: ApplyButtonTone
   action: ApplyButtonAction
 }
-
-const FIXUP_SUBJECT = /^fixup!\s+/
-const REVIEW_FIX_SUBJECT = /^fix\(review\):/i
-const COMMENT_ID_TRAILER = /Applies review comment ([0-9A-Z]+)/
 
 export const APPLY_LOADING_PHRASES: readonly string[] = [
   'Reticulating splines…',
@@ -138,21 +137,17 @@ export function hasPendingChangesToApply({
   return hasCleanups
 }
 
-/** True when a commit is a git `fixup!` commit or a `fix(review):` commit to fold. */
-export function isFixupCommit(commit: Pick<CommitSummary, 'subject' | 'body'>): boolean {
-  if (FIXUP_SUBJECT.test(commit.subject)) {
-    return true
-  }
-  if (REVIEW_FIX_SUBJECT.test(commit.subject)) {
-    return true
-  }
-  const hasTrailer = COMMENT_ID_TRAILER.test(commit.body)
-  return hasTrailer
-}
-
-/** Matches openCommentsToApply on the server, so the button reflects what the apply run takes. */
-export function countCommentsToApply(comments: Comment[]): number {
-  const open = comments.filter((comment) => comment.resolved !== true && !comment.applyingAt)
+export function countCommentsToApply(
+  comments: Comment[],
+  commits: Pick<CommitSummary, 'sha' | 'subject' | 'body'>[] = [],
+): number {
+  const fixes = new Set(commits.filter(isFixupCommit).map((commit) => commit.sha))
+  const open = comments.filter(
+    (comment) =>
+      !comment.resolved &&
+      !comment.applyingAt &&
+      !(comment.kind === 'commit' && fixes.has(comment.commitSha)),
+  )
   return open.length
 }
 

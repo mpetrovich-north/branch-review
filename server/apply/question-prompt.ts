@@ -71,6 +71,12 @@ export function latestReviewerInstruction(comment: Comment): string {
  */
 export const HISTORY_REWRITE_MARKER = 'HISTORY_REWRITE_NEEDED'
 
+/**
+ * Emitted by the agent when the requested change is already present on the
+ * branch tip and no file edits are needed.
+ */
+export const ALREADY_APPLIED_MARKER = 'ALREADY_APPLIED'
+
 export function buildFixPrompt(
   contextText: string,
   comment: Comment,
@@ -83,6 +89,7 @@ export function buildFixPrompt(
     'Never run git commands that change history (commit, amend, rebase, reset, cherry-pick).',
     'When finished, stop. Do not commit (the tool commits for you).',
     `If the comment asks to split, combine, reorder, drop or reword commits, make no edits. Reply with exactly ${HISTORY_REWRITE_MARKER} and nothing else.`,
+    `If the requested change is already present on the branch tip and no edits are needed, make no edits. Reply with exactly ${ALREADY_APPLIED_MARKER} and nothing else.`,
     'Otherwise you must modify at least one file. Do not reply with text only.',
   ]
   if (primaryPath) {

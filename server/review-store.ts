@@ -1,11 +1,13 @@
 import { mkdir, readFile, rename, writeFile, access } from 'node:fs/promises'
 import path from 'node:path'
 import { ulid } from 'ulid'
+import { isFixupCommit } from '../src/fixup.js'
 import { withFileLock } from './file-lock.js'
 import {
   branchExists,
   detectDefaultBranch,
   findLocalBranchByTip,
+  getCommitMessage,
   resolveCommitish,
 } from './git.js'
 import {
@@ -397,12 +399,23 @@ export async function mutateComments(
   repoPath: string,
   branch: string,
   baseBranch: string,
-  mutate: (file: CommentsFile) => void,
+  mutate: (file: CommentsFile) => void | Promise<void>,
 ): Promise<CommentsFile> {
   await ensureReviewDir(repoPath)
   return withFileLock(commentsLockPath(repoPath, branch), async () => {
     const file = await readComments(repoPath, branch, baseBranch)
-    mutate(file)
+    await mutate(file)
+    for (const comment of file.comments) {
+      if (comment.kind !== 'commit' || comment.resolved || comment.applyingAt) continue
+      if (!comment.dispatched && !comment.autoApplyDueAt) continue
+      const message = await getCommitMessage(repoPath, comment.commitSha)
+      if (!message || !isFixupCommit(message)) continue
+      delete comment.dispatched
+      delete comment.dispatchedAt
+      delete comment.autoApplyDueAt
+      delete comment.autoApplyPaused
+      delete comment.autoApplyPausedRemainingMs
+    }
     file.branch = branch
     file.baseBranch = baseBranch
     return writeCommentsFile(repoPath, file)
@@ -694,13 +707,24 @@ export async function updateComment(
   input: unknown,
 ): Promise<CommentsFile> {
   const data = updateCommentSchema.parse(input)
+  const stored = data.body !== undefined ? await readConfig(repoPath) : null
+  const scheduleAuto = stored?.autoApply === true
+  const delaySeconds =
+    typeof stored?.autoApplyDelaySeconds === 'number' && stored.autoApplyDelaySeconds >= 0
+      ? stored.autoApplyDelaySeconds
+      : 0
+  const delayMs = scheduleAuto ? delaySeconds * 1000 : 0
 
   return mutateComments(repoPath, branch, baseBranch, (file) => {
     const index = file.comments.findIndex((c) => c.id === commentId)
     if (index === -1) {
       throw Object.assign(new Error(`Comment not found: ${commentId}`), { status: 404 })
     }
-    file.comments[index] = applyCommentUpdate(file.comments[index]!, data)
+    const updated = applyCommentUpdate(file.comments[index]!, data)
+    if (data.body !== undefined && scheduleAuto) {
+      handoffThreadAfterReplyChange(updated, scheduleAuto, delayMs)
+    }
+    file.comments[index] = updated
   })
 }
 

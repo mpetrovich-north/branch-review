@@ -28,6 +28,7 @@ import type {
   MessageEdit,
 } from './types'
 import { DEFAULT_DIFF_STRATEGY } from './types'
+import { isFixupCommit } from './fixup'
 import {
   createComment,
   fetchDiff,
@@ -824,11 +825,6 @@ function isCommentDispatched(comment: Comment): boolean {
   return comment.dispatched === true
 }
 
-function commentPreview(body: string): string {
-  const firstLine = body.split(/\r?\n/, 1)[0] ?? ''
-  return firstLine.length > 120 ? `${firstLine.slice(0, 117)}…` : firstLine
-}
-
 function renderReplyBody(comment: Comment, reply: CommentReply) {
   if (reply.role === 'agent' && comment.applyCommitSha) {
     const shortSha = comment.applyCommitSha.slice(0, 7)
@@ -883,6 +879,7 @@ function applyCommitViewHref(comment: Comment, applyCommitSha: string): string |
 
 function EditableComment({
   comment,
+  foldGuidance = false,
   autoApplyEnabled,
   busy,
   onSave,
@@ -899,6 +896,7 @@ function EditableComment({
   className,
 }: {
   comment: Comment
+  foldGuidance?: boolean
   autoApplyEnabled: boolean
   busy: boolean
   dispatchingCommentIds: ReadonlySet<string>
@@ -1077,16 +1075,7 @@ function EditableComment({
             <span className="comment-header-label">{headerContext}</span>
           </div>
         </div>
-        {!expanded ? (
-          <button
-            type="button"
-            className="comment-body-hit comment-resolved-summary"
-            disabled={busy}
-            onClick={() => setExpanded(true)}
-          >
-            <span className="comment-resolved-preview">{commentPreview(comment.body)}</span>
-          </button>
-        ) : editing ? (
+        {!expanded ? null : editing ? (
           <div className="comment-body-hit">
             <textarea
               className="comment-body-edit"
@@ -1132,10 +1121,7 @@ function EditableComment({
             {threadReplies.length > 0 ? (
               <ul className="comment-replies" aria-label="Replies">
                 {threadReplies.map((reply) => (
-                  <li
-                    key={reply.id}
-                    className={`comment-reply comment-reply-${reply.role}`}
-                  >
+                  <li key={reply.id} className={`comment-reply comment-reply-${reply.role}`}>
                     <div
                       className={`comment-reply-header${applyingReplyId === reply.id && applyingActive ? ' is-applying' : ''}`}
                     >
@@ -1211,7 +1197,9 @@ function EditableComment({
                           <button
                             type="button"
                             className="primary"
-                            disabled={busy || !replyEditDraft.trim() || replyEditDraft.trim() === reply.body}
+                            disabled={
+                              busy || !replyEditDraft.trim() || replyEditDraft.trim() === reply.body
+                            }
                             onClick={() => void saveReplyEdit(reply.id, reply.body)}
                           >
                             Save
@@ -1272,7 +1260,8 @@ function EditableComment({
                   </>
                 ) : (
                   <>
-                    {resolved ? null : applyingActive && applyingReplyId === null ? (
+                    {resolved || foldGuidance ? null : applyingActive &&
+                      applyingReplyId === null ? (
                       <button
                         type="button"
                         className="btn ghost comment-dispatch-btn is-applying"
@@ -1312,7 +1301,11 @@ function EditableComment({
                       <button
                         type="button"
                         className={`btn ghost comment-dispatch-btn${dispatched ? ' is-dispatched' : ''}${showDispatchSpinner ? ' is-waiting' : ''}`}
-                        title={dispatched ? 'Waiting for the agent. Click to take it back.' : 'Send to agent'}
+                        title={
+                          dispatched
+                            ? 'Waiting for the agent. Click to take it back.'
+                            : 'Send to agent'
+                        }
                         aria-label={dispatched ? 'Take back from agent' : 'Send to agent'}
                         aria-pressed={dispatched}
                         disabled={busy || editing}
@@ -2860,9 +2853,8 @@ export function CommitReview({
     }
   }, [orderedFiles, commit.sha])
 
-  const commitComments = comments.filter(
-    (c) => c.kind === 'commit' && c.commitSha === commit.sha,
-  )
+  const foldGuidance = isFixupCommit(commit)
+  const commitComments = comments.filter((c) => c.kind === 'commit' && c.commitSha === commit.sha)
   const fileCommentsByPath = useMemo(() => {
     const byPath = new Map<string, { lineComments: LineComment[]; fileComments: FileComment[] }>()
     for (const c of comments) {
@@ -3286,6 +3278,7 @@ export function CommitReview({
                 <EditableComment
                   key={c.id}
                   comment={c}
+                  foldGuidance={foldGuidance}
                   autoApplyEnabled={autoApplyEnabled}
                   busy={busy}
                   onSave={onEdit}
@@ -3302,9 +3295,15 @@ export function CommitReview({
               ))}
               {draftCommit ? (
                 <div className="comment-compose commit-level">
-                  <ComposePanel label="Comment on this commit">
+                  <ComposePanel
+                    label={foldGuidance ? 'Guide Clean up commits' : 'Comment on this commit'}
+                  >
                     <ComposeDraft
-                      placeholder="Comment on this commit"
+                      placeholder={
+                        foldGuidance
+                          ? 'Split this fixup and fold each piece into its owning commit'
+                          : 'Comment on this commit'
+                      }
                       busy={busy}
                       onSubmit={submitCommit}
                       onCancel={clearDrafts}

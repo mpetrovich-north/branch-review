@@ -697,7 +697,8 @@ export default function App() {
 
   const ready = configIsReady(meta?.config ?? null)
   const autoApplyEnabled = meta?.config?.autoApply === true
-  const commentsToApplyCount = countCommentsToApply(comments)
+  const commentsToApplyCount = countCommentsToApply(comments, commits)
+  const hasFoldGuidance = countCommentsToApply(comments) > commentsToApplyCount
   const hasCleanupChanges = hasPendingCommitCleanups({ commits, messageEdits })
   const anyCommentApplying = hasApplyingComments(comments)
   const activeApplyingAction =
@@ -1033,14 +1034,14 @@ export default function App() {
     if (!ready || applyingAction !== null) {
       return
     }
-    if (action === 'apply-comments' && isDriverMissing(chosenDriver)) {
+    if ((action === 'apply-comments' || hasFoldGuidance) && isDriverMissing(chosenDriver)) {
       window.alert(missingAgentMessage(chosenDriver))
       return
     }
     const confirmMessage =
       action === 'apply-comments'
-        ? 'This will apply all open comments by adding new commits on top of the review branch. Existing commits, fixup commits, and commit message edits will not be rewritten yet. If any comment conflicts or cannot be applied, nothing is applied. This can take several minutes. Are you sure you want to do this?'
-        : 'This will auto-squash fixup and "fix(review):" commits into their target commits, apply edited commit messages, and rewrite the review branch. If anything conflicts, nothing is applied. The old tip is saved under refs/branch-review/backup. This can take several minutes. Are you sure you want to do this?'
+        ? 'This will apply review comments by adding commits. Commit comments on fixups stay open for Clean up commits. Existing history and saved messages will not change. Continue?'
+        : `${hasFoldGuidance ? 'The agent will use open commit comments on fixups to select their target commits. ' : ''}This will fold fixups and apply edited commit messages. If Git reports a conflict, the configured agent will try to resolve it in a scratch worktree. Cleanup stops if conflicts remain or the final files change. The old tip is saved under refs/branch-review/backup. Continue?`
     const confirmed = window.confirm(confirmMessage)
     if (!confirmed) {
       return

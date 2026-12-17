@@ -1291,7 +1291,7 @@ pre,
   position: static;
 }
 
-.commit-message-comments .comment-body-hit:not(.comment-resolved-summary):not(:has(.comment-body-edit)) {
+.commit-message-comments .comment-body-hit:not(:has(.comment-body-edit)) {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
@@ -2525,6 +2525,15 @@ pre,
   padding: 0 0.85rem 0.75rem;
 }
 
+.comment-thread.is-collapsed {
+  padding-bottom: 0;
+}
+
+.comment-thread.is-collapsed .comment-header {
+  border-bottom: 0;
+  border-radius: calc(var(--radius-lg) - 1px);
+}
+
 .comment-thread .comment-header {
   margin: 0 -0.85rem;
   padding: 0.25rem 0.85rem;
@@ -2716,17 +2725,6 @@ pre,
   overflow: hidden;
   overflow-wrap: break-word;
   white-space: pre-wrap;
-}
-
-.comment-resolved-summary {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-
-.comment-resolved-preview {
-  color: var(--muted);
 }
 
 .comment-icon-btn {

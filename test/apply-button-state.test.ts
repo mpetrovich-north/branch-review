@@ -296,6 +296,26 @@ describe('getApplyingLabel', () => {
 })
 
 describe('countCommentsToApply', () => {
+  it('when only commit guidance remains on a fixup then the next action is cleanup', () => {
+    const commits = [buildCommit({ sha: 'abc', subject: 'fixup! Sum' })]
+    const comments = [buildComment({ body: 'Split by owner' })]
+
+    const openCommentCount = countCommentsToApply(comments, commits)
+    const hasCleanupChanges = hasPendingCommitCleanups({ commits, messageEdits: {} })
+    const state = buildApplyButtonState({ openCommentCount, hasCleanupChanges, applying: false })
+
+    assert.equal(state.action, 'cleanup-commits')
+  })
+
+  it('when a fixup also has a file comment then the file comment still needs apply', () => {
+    const commits = [buildCommit({ sha: 'abc', subject: 'fix(review): Sum' })]
+    const comments = [buildComment({}), buildComment({ kind: 'file', path: 'calc.js' })]
+
+    const count = countCommentsToApply(comments, commits)
+
+    assert.equal(count, 1)
+  })
+
   it('when comments are unresolved then counts them', () => {
     const comments = [buildComment({ id: 'a' }), buildComment({ id: 'b' })]
 

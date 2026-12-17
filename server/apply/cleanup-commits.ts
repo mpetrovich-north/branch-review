@@ -1,10 +1,15 @@
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { unlink, writeFile } from 'node:fs/promises'
-import os from 'node:os'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import {
+  COMMENT_ID_TRAILER,
+  isFixupCommit as isFoldableFixCommit,
+  isGitFixupCommit,
+  isReviewFixCommit,
+} from '../../src/fixup.js'
 import { getRepoRoot, resolveForkPoint } from '../git.js'
 import {
   listCommitsNotInBase,
@@ -20,50 +25,30 @@ import {
 } from '../review-store.js'
 import type { Comment, CommentsFile, MessageEdit, ReviewConfig } from '../schema.js'
 import { withRepoApplyLock } from './orchestrator.js'
+import { resolveApplyDriver } from './doctor.js'
+import { runApplyDriver } from './driver.js'
 import {
   applyPlanReportToCommentsFile,
   openCommentsToApply,
+  PlanConflictError,
   publishRewrittenBranch,
   runPlanInWorktree,
   type WorktreePlanRun,
 } from './planner.js'
+import { latestReviewerInstruction } from './question-prompt.js'
 import { reanchorLineCommentsOnCommits } from './reanchor-line-comments.js'
 import { ensurePlanWorktree } from './worktree.js'
 
+export { isFoldableFixCommit, isGitFixupCommit, isReviewFixCommit }
+
 const execFileAsync = promisify(execFile)
 
-const FIXUP_SUBJECT = /^fixup!\s+/
-const REVIEW_FIX_SUBJECT = /^fix\(review\):/i
-const COMMENT_ID_TRAILER = /Applies review comment ([0-9A-Z]+)/
+const REVIEW_TARGET = /^Review-Target: ([a-f0-9]{40,64})$/m
+type Piece = { sha: string; target: string; subject: string }
 
 /** Raised when rebasing fix-up commits hits a conflict. Nothing was applied. */
 export class RebaseConflictError extends Error {
   readonly status = 409
-}
-
-export function isGitFixupCommit(commit: Pick<CommitSummary, 'subject'>): boolean {
-  const isFixup = FIXUP_SUBJECT.test(commit.subject)
-  return isFixup
-}
-
-export function isReviewFixCommit(commit: CommitSummary): boolean {
-  if (REVIEW_FIX_SUBJECT.test(commit.subject)) {
-    return true
-  }
-  const hasTrailer = COMMENT_ID_TRAILER.test(commit.body)
-  return hasTrailer
-}
-
-export function isFoldableFixCommit(commit: CommitSummary): boolean {
-  if (isReviewFixCommit(commit)) {
-    return true
-  }
-  const isFixup = isGitFixupCommit(commit)
-  return isFixup
-}
-
-function escapeRebaseSubject(subject: string): string {
-  return subject.replace(/#/g, '\\#')
 }
 
 function indexBySha(commits: CommitSummary[]): Map<string, number> {
@@ -80,18 +65,20 @@ function commentTargetSha(
   byApplySha: Map<string, Comment>,
   branchShas: Set<string>,
 ): string | undefined {
-  const trailer = fix.body.match(COMMENT_ID_TRAILER)
-  if (trailer?.[1]) {
-    const comment = byId.get(trailer[1])
-    if (comment?.commitSha && branchShas.has(comment.commitSha)) {
-      return comment.commitSha
-    }
+  const targets = new Set<string>()
+  const linked = byApplySha.get(fix.sha)
+  if (linked) targets.add(linked.commitSha)
+  for (const match of fix.body.matchAll(new RegExp(COMMENT_ID_TRAILER, 'g'))) {
+    const comment = byId.get(match[1]!)
+    if (comment) targets.add(comment.commitSha)
   }
-  const comment = byApplySha.get(fix.sha)
-  if (comment?.commitSha && branchShas.has(comment.commitSha)) {
-    return comment.commitSha
+  for (const match of fix.body.matchAll(new RegExp(REVIEW_TARGET, 'gm'))) {
+    const recorded = match[1]!
+    if (branchShas.has(recorded)) targets.add(recorded)
   }
-  return undefined
+  if (targets.size > 1) throw new Error(`Conflicting review targets for ${fix.shortSha}.`)
+  const [target] = targets
+  return target && branchShas.has(target) ? target : undefined
 }
 
 function resolveGitFixupTargetSha(
@@ -109,35 +96,19 @@ function resolveGitFixupTargetSha(
     return undefined
   }
 
-  const preceding = commits
-    .slice(0, fixIndex)
-    .filter((commit) => !fixShaSet.has(commit.sha))
-
-  for (let i = preceding.length - 1; i >= 0; i--) {
-    const candidate = preceding[i]!
-    if (candidate.subject === targetQuery) {
-      return candidate.sha
-    }
+  const preceding = commits.slice(0, fixIndex).filter((commit) => !fixShaSet.has(commit.sha))
+  const exact = preceding.filter((commit) => commit.subject === targetQuery)
+  const matches = exact.length
+    ? exact
+    : preceding.filter(
+        (commit) =>
+          commit.subject.startsWith(targetQuery) ||
+          (targetQuery.length >= 7 && commit.sha.startsWith(targetQuery)),
+      )
+  if (matches.length > 1) {
+    throw new Error(`Ambiguous fixup ${fixCommit.shortSha}. Specify the target SHA.`)
   }
-
-  for (let i = preceding.length - 1; i >= 0; i--) {
-    const candidate = preceding[i]!
-    if (candidate.subject.startsWith(targetQuery)) {
-      return candidate.sha
-    }
-  }
-
-  if (/^[0-9a-f]{7,40}$/i.test(targetQuery)) {
-    const lowered = targetQuery.toLowerCase()
-    const shaMatches = preceding.filter((candidate) =>
-      candidate.sha.toLowerCase().startsWith(lowered),
-    )
-    if (shaMatches.length === 1) {
-      return shaMatches[0]!.sha
-    }
-  }
-
-  return undefined
+  return matches[0]?.sha
 }
 
 function directFixTargetSha(
@@ -148,7 +119,7 @@ function directFixTargetSha(
   byApplySha: Map<string, Comment>,
   branchShas: Set<string>,
 ): string | undefined {
-  if (isReviewFixCommit(fix)) {
+  if (isReviewFixCommit(fix) || byApplySha.has(fix.sha) || REVIEW_TARGET.test(fix.body)) {
     const reviewTarget = commentTargetSha(fix, byId, byApplySha, branchShas)
     return reviewTarget
   }
@@ -168,11 +139,16 @@ export function resolveReviewFixTargets(
   commits: CommitSummary[],
   fixCommits: CommitSummary[],
   comments: Comment[],
+  pieces: Map<string, Piece[]> = new Map(),
 ): Map<string, string> {
   const byId = new Map(comments.map((c) => [c.id, c]))
   const byApplySha = new Map<string, Comment>()
   for (const comment of comments) {
     if (comment.applyCommitSha) {
+      const previous = byApplySha.get(comment.applyCommitSha)
+      if (previous && previous.commitSha !== comment.commitSha) {
+        throw new Error(`Conflicting review targets for ${comment.applyCommitSha}.`)
+      }
       byApplySha.set(comment.applyCommitSha, comment)
     }
   }
@@ -184,7 +160,9 @@ export function resolveReviewFixTargets(
   const targets = new Map<string, string>()
 
   for (const fix of fixCommits) {
-    let targetSha = directFixTargetSha(fix, commits, fixShaSet, byId, byApplySha, branchShas)
+    let targetSha =
+      pieces.get(fix.sha)?.[0]?.target ??
+      directFixTargetSha(fix, commits, fixShaSet, byId, byApplySha, branchShas)
 
     if (!targetSha) {
       throw new Error(
@@ -207,14 +185,15 @@ export function resolveReviewFixTargets(
           `Review fix ${fix.shortSha} targets missing fix commit ${targetSha.slice(0, 7)}.`,
         )
       }
-      const nestedTarget = directFixTargetSha(
-        nestedFix,
-        commits,
-        fixShaSet,
-        byId,
-        byApplySha,
-        branchShas,
-      )
+      const group = pieces.get(targetSha)
+      if (group && group.length > 1) {
+        throw new PlanConflictError(
+          `Fixup ${fix.shortSha} needs a target because its parent is being split.`,
+        )
+      }
+      const nestedTarget =
+        group?.[0]?.target ??
+        directFixTargetSha(nestedFix, commits, fixShaSet, byId, byApplySha, branchShas)
       if (!nestedTarget) {
         throw new Error(
           `Could not resolve fold target for nested review fix ${nestedFix.shortSha}.`,
@@ -237,78 +216,6 @@ export function resolveReviewFixTargets(
   return targets
 }
 
-export type ApplyOrder = 'fixups-first' | 'comments-first'
-
-/**
- * Decides whether fix-up commits should fold before open comments run, or after.
- *
- * - When an open comment sits directly on a fix-up commit, run comments first so
- *   the agent sees that commit before it folds away.
- * - When an open comment sits on a commit with a later fix-up that touches the
- *   same path (or is a commit comment on that commit, or touches a path changed
- *   by an earlier-targeted fix-up), fold fix-ups first so the agent works on the
- *   updated code without a later fold conflict.
- * - Otherwise run comments first.
- */
-export function decideApplyOrder(input: {
-  commits: CommitSummary[]
-  fixCommits: CommitSummary[]
-  fixTargetBySha: Map<string, string>
-  fixPathsBySha: Map<string, string[]>
-  openComments: Comment[]
-}): ApplyOrder {
-  const fixCommitShas = new Set(input.fixCommits.map((commit) => commit.sha))
-  for (const comment of input.openComments) {
-    if (fixCommitShas.has(comment.commitSha)) {
-      return 'comments-first'
-    }
-  }
-
-  const commitIndex = indexBySha(input.commits)
-  const fixupsByTarget = new Map<string, CommitSummary[]>()
-  for (const fix of input.fixCommits) {
-    const targetSha = input.fixTargetBySha.get(fix.sha)
-    if (!targetSha) continue
-    const list = fixupsByTarget.get(targetSha) ?? []
-    list.push(fix)
-    fixupsByTarget.set(targetSha, list)
-  }
-
-  for (const comment of input.openComments) {
-    const laterFixups = fixupsByTarget.get(comment.commitSha) ?? []
-    if (laterFixups.length > 0) {
-      if (comment.kind === 'commit') {
-        return 'fixups-first'
-      }
-      const overlapsPath = laterFixups.some((fix) => {
-        const paths = input.fixPathsBySha.get(fix.sha) ?? []
-        return paths.includes(comment.path)
-      })
-      if (overlapsPath) {
-        return 'fixups-first'
-      }
-    }
-
-    if (comment.kind === 'line' || comment.kind === 'file') {
-      const commentCommitIdx = commitIndex.get(comment.commitSha)
-      if (commentCommitIdx === undefined) continue
-      const earlierOverlap = input.fixCommits.some((fix) => {
-        const targetSha = input.fixTargetBySha.get(fix.sha)
-        if (!targetSha) return false
-        const targetIdx = commitIndex.get(targetSha)
-        if (targetIdx === undefined || targetIdx >= commentCommitIdx) return false
-        const paths = input.fixPathsBySha.get(fix.sha) ?? []
-        return paths.includes(comment.path)
-      })
-      if (earlierOverlap) {
-        return 'fixups-first'
-      }
-    }
-  }
-
-  return 'comments-first'
-}
-
 export function commitHasMessageEdit(
   messageEdits: Record<string, MessageEdit>,
   sha: string,
@@ -327,51 +234,6 @@ export function formatCommitMessage(commit: CommitSummary, edit: MessageEdit): s
   return `${subject}\n\n${body}`
 }
 
-export function buildFixupRebaseTodo(
-  commits: CommitSummary[],
-  /**
-   * Branch commits to omit from pick/reword. Always the original `fix(review):`
-   * commits, including ones that were split into partial objects for rebase.
-   */
-  skipPickShas: Set<string>,
-  /** Fixup commit sha → branch commit it folds into (may be split parts). */
-  fixTargetBySha: Map<string, string>,
-  messageEdits: Record<string, MessageEdit> = {},
-  /** Subjects for fix commits that are not in `commits` (split parts). */
-  fixSubjectsBySha: Map<string, string> = new Map(),
-): { lines: string[]; rewordMessages: string[] } {
-  const fixupsByTarget = new Map<string, string[]>()
-  for (const [fixSha, targetSha] of fixTargetBySha) {
-    const list = fixupsByTarget.get(targetSha) ?? []
-    list.push(fixSha)
-    fixupsByTarget.set(targetSha, list)
-  }
-
-  const fixBySha = new Map(commits.map((c) => [c.sha, c]))
-
-  const lines: string[] = []
-  const rewordMessages: string[] = []
-  for (const commit of commits) {
-    if (skipPickShas.has(commit.sha)) {
-      continue
-    }
-    const edit = messageEdits[commit.sha]
-    const verb = edit && commitHasMessageEdit(messageEdits, commit.sha) ? 'reword' : 'pick'
-    lines.push(`${verb} ${commit.sha} ${escapeRebaseSubject(commit.subject)}`)
-    if (verb === 'reword' && edit) {
-      rewordMessages.push(JSON.stringify(formatCommitMessage(commit, edit)))
-    }
-    const fixupShas = fixupsByTarget.get(commit.sha) ?? []
-    for (const fixSha of fixupShas) {
-      const subject =
-        fixBySha.get(fixSha)?.subject ?? fixSubjectsBySha.get(fixSha) ?? 'fix(review):'
-      lines.push(`fixup ${fixSha} ${escapeRebaseSubject(subject)}`)
-    }
-  }
-
-  return { lines, rewordMessages }
-}
-
 async function gitStdout(
   cwd: string,
   args: string[],
@@ -383,461 +245,6 @@ async function gitStdout(
     maxBuffer: 16 * 1024 * 1024,
   })
   return stdout
-}
-
-/** Paths changed between a commit and its parent (name-only, no renames detected). */
-export async function listPathsChangedInCommit(cwd: string, sha: string): Promise<string[]> {
-  const stdout = await gitStdout(cwd, [
-    'diff-tree',
-    '--no-commit-id',
-    '--name-only',
-    '-r',
-    sha,
-  ])
-  return stdout.split('\n').map((line) => line.trim()).filter(Boolean)
-}
-
-async function pathExistsInCommit(cwd: string, sha: string, filePath: string): Promise<boolean> {
-  try {
-    await gitStdout(cwd, ['cat-file', '-e', `${sha}:${filePath}`])
-    return true
-  } catch {
-    return false
-  }
-}
-
-/**
- * True when the review-fix commit's own hunk for `filePath` (`fix^..fix`)
- * applies cleanly onto `targetSha`.
- *
- * Uses the fix's patch, not `diff(target, fix)`. A tip-to-target diff always
- * applies onto the target by construction and cannot tell which commit owns
- * the change.
- */
-export async function pathPatchAppliesToCommit(
-  cwd: string,
-  targetSha: string,
-  fixSha: string,
-  filePath: string,
-): Promise<boolean> {
-  const patch = await gitStdout(cwd, ['diff', `${fixSha}^`, fixSha, '--', filePath])
-  if (patch.trim() === '') {
-    return true
-  }
-  const id = randomUUID()
-  const patchFile = path.join(os.tmpdir(), `branch-review-patch-${id}.diff`)
-  const indexFile = path.join(os.tmpdir(), `branch-review-apply-${id}.index`)
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_INDEX_FILE: indexFile }
-  try {
-    await writeFile(patchFile, patch, 'utf8')
-    // Check against the target commit's tree, not the worktree tip.
-    await gitStdout(cwd, ['read-tree', targetSha], env)
-    await gitStdout(cwd, ['apply', '--cached', '--check', '--whitespace=nowarn', patchFile], env)
-    return true
-  } catch {
-    return false
-  } finally {
-    await unlink(patchFile).catch(() => {})
-    await unlink(indexFile).catch(() => {})
-  }
-}
-
-/**
- * Latest candidate that changed `filePath`, or undefined when none did.
- * Folding earlier than this makes later picks replay stale hunks on top of the
- * already-fixed file and conflict.
- */
-export async function latestCandidateTouchingPath(
-  cwd: string,
-  filePath: string,
-  candidateShas: string[],
-): Promise<string | undefined> {
-  let latest: string | undefined
-  for (const candidate of candidateShas) {
-    const touchedHere = (await listPathsChangedInCommit(cwd, candidate)).includes(filePath)
-    if (touchedHere) {
-      latest = candidate
-    }
-  }
-  return latest
-}
-
-/**
- * Picks the earliest branch commit (at or after the last path touch) that can
- * accept this file's patch from the review-fix commit.
- *
- * Auto-apply often updates call sites in later commits while the comment sits
- * on an earlier one. Folding the whole tip fix onto the early commit then
- * conflicts. Splitting by path avoids that.
- *
- * Never fold before a later feature commit that also touches the path. That
- * early fold looks clean against the original target tree, then breaks when
- * rebase replays the later feature commits.
- */
-export async function resolvePathFoldTarget(
-  cwd: string,
-  filePath: string,
-  fixSha: string,
-  primaryTargetSha: string,
-  candidateShas: string[],
-): Promise<string> {
-  const existedBeforeFix = await pathExistsInCommit(cwd, `${fixSha}^`, filePath)
-  const existsInFix = await pathExistsInCommit(cwd, fixSha, filePath)
-  const lastTouchSha = await latestCandidateTouchingPath(cwd, filePath, candidateShas)
-  const lastTouchIndex = lastTouchSha ? candidateShas.indexOf(lastTouchSha) : 0
-
-  for (let index = lastTouchIndex; index < candidateShas.length; index++) {
-    const candidate = candidateShas[index]!
-    const existsInCandidate = await pathExistsInCommit(cwd, candidate, filePath)
-    const touchedHere = (await listPathsChangedInCommit(cwd, candidate)).includes(filePath)
-
-    if (!existsInCandidate && !existsInFix) {
-      continue
-    }
-
-    if (!existsInCandidate) {
-      if (existedBeforeFix) {
-        // File was already on the branch (added in a later commit). Do not
-        // treat the fix as a pure add onto an early commit. Only the commit
-        // that introduces the file may receive it.
-        if (!touchedHere) {
-          continue
-        }
-      } else if (candidate !== primaryTargetSha) {
-        // Brand-new file from the fix: keep it with the comment target.
-        continue
-      } else {
-        return primaryTargetSha
-      }
-    }
-
-    if (await pathPatchAppliesToCommit(cwd, candidate, fixSha, filePath)) {
-      return candidate
-    }
-  }
-
-  // Stacked tip fixes often need earlier fixups before their own patch matches.
-  // Prefer the last touching commit so later feature picks are not replayed
-  // onto an already-fixed tree. Blob-replace commits parented on that target
-  // finish the fold when the raw patch still does not apply.
-  if (lastTouchSha) {
-    return lastTouchSha
-  }
-
-  if (candidateShas.includes(primaryTargetSha)) {
-    return primaryTargetSha
-  }
-
-  throw new Error(
-    `Could not fold ${filePath} from review fix ${fixSha.slice(0, 7)} into any commit ` +
-      `from ${primaryTargetSha.slice(0, 7)} onward. Resolve the conflict by hand, then retry.`,
-  )
-}
-
-/** Groups paths in a review-fix commit by the branch commit they should fold into. */
-export async function partitionFixPathsByTarget(
-  cwd: string,
-  commits: CommitSummary[],
-  fixCommitShas: Set<string>,
-  fixSha: string,
-  primaryTargetSha: string,
-): Promise<Map<string, string[]>> {
-  const index = indexBySha(commits)
-  const fixIndex = index.get(fixSha)
-  const primaryIndex = index.get(primaryTargetSha)
-  if (fixIndex === undefined || primaryIndex === undefined) {
-    throw new Error(`Missing commit while partitioning review fix ${fixSha.slice(0, 7)}`)
-  }
-
-  const candidates: string[] = []
-  for (const commit of commits) {
-    if (fixCommitShas.has(commit.sha)) continue
-    const commitIndex = index.get(commit.sha)
-    if (commitIndex === undefined) continue
-    if (commitIndex < primaryIndex || commitIndex >= fixIndex) continue
-    candidates.push(commit.sha)
-  }
-  if (candidates[0] !== primaryTargetSha) {
-    candidates.sort((left, right) => (index.get(left) ?? 0) - (index.get(right) ?? 0))
-  }
-
-  const paths = await listPathsChangedInCommit(cwd, fixSha)
-  const groups = new Map<string, string[]>()
-  for (const filePath of paths) {
-    const target = await resolvePathFoldTarget(
-      cwd,
-      filePath,
-      fixSha,
-      primaryTargetSha,
-      candidates,
-    )
-    const list = groups.get(target) ?? []
-    list.push(filePath)
-    groups.set(target, list)
-  }
-  return groups
-}
-
-/**
- * Builds a commit object whose tree is `fix^` plus only `paths` taken from `fixSha`.
- * The commit is not on any branch. Rebase fixup only needs the object.
- */
-export async function createPartialFixCommit(
-  cwd: string,
-  fixSha: string,
-  paths: string[],
-  message: string,
-): Promise<string> {
-  const parent = (await gitStdout(cwd, ['rev-parse', `${fixSha}^`])).trim()
-  return writePathOverlayCommit(cwd, parent, fixSha, paths, message)
-}
-
-/**
- * Builds a fixup commit parented on `targetSha` with `paths` taken from `fixSha`.
- *
- * Unlike `createPartialFixCommit`, the diff is against the fold target tree, so
- * `git rebase` fixup after `pick target` applies even when `fix^..fix` does not
- * match that early tree (stacked tip fixes, drifted call sites).
- */
-export async function createBlobReplaceFixCommit(
-  cwd: string,
-  targetSha: string,
-  fixSha: string,
-  paths: string[],
-  message: string,
-): Promise<string> {
-  return writePathOverlayCommit(cwd, targetSha, fixSha, paths, message)
-}
-
-async function writePathOverlayCommit(
-  cwd: string,
-  parentSha: string,
-  blobSourceSha: string,
-  paths: string[],
-  message: string,
-): Promise<string> {
-  const indexFile = path.join(os.tmpdir(), `branch-review-fixup-${randomUUID()}.index`)
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_INDEX_FILE: indexFile }
-  try {
-    await gitStdout(cwd, ['read-tree', parentSha], env)
-    for (const filePath of paths) {
-      const ls = await gitStdout(cwd, ['ls-tree', '-z', blobSourceSha, '--', filePath])
-      if (ls.length === 0) {
-        await gitStdout(cwd, ['update-index', '--force-remove', '--', filePath], env)
-        continue
-      }
-      // ls-tree -z: <mode> <type> <sha>\t<path>\0
-      const entry = ls.replace(/\0$/, '')
-      const tab = entry.indexOf('\t')
-      const meta = tab >= 0 ? entry.slice(0, tab) : entry
-      const [mode, , blob] = meta.split(/\s+/)
-      if (!mode || !blob) {
-        throw new Error(`Could not read ${filePath} from ${blobSourceSha.slice(0, 7)}`)
-      }
-      await gitStdout(
-        cwd,
-        ['update-index', '--add', '--cacheinfo', `${mode},${blob},${filePath}`],
-        env,
-      )
-    }
-    const tree = (await gitStdout(cwd, ['write-tree'], env)).trim()
-    return (
-      await gitStdout(cwd, ['commit-tree', tree, '-p', parentSha, '-m', message])
-    ).trim()
-  } finally {
-    await unlink(indexFile).catch(() => {})
-  }
-}
-
-export type SplitFixupsForFoldResult = {
-  /** Fix commit shas to feed the rebase todo (may include split parts). */
-  rebaseFixShas: Set<string>
-  /** Target commit for each rebase fix sha. */
-  rebaseFixTargets: Map<string, string>
-  /** Subjects for split parts that are not listed in branch commits. */
-  rebaseFixSubjects: Map<string, string>
-}
-
-type PathFoldPlan = {
-  targetSha: string
-  blobSourceSha: string
-  subject: string
-}
-
-/** Consecutive `fix(review):` runs. Mid-stack runs stay separate from tip stacks. */
-export function groupConsecutiveFixRuns(
-  commits: CommitSummary[],
-  fixTargetBySha: Map<string, string>,
-): CommitSummary[][] {
-  const runs: CommitSummary[][] = []
-  let current: CommitSummary[] = []
-  for (const commit of commits) {
-    if (fixTargetBySha.has(commit.sha)) {
-      current.push(commit)
-      continue
-    }
-    if (current.length > 0) {
-      runs.push(current)
-      current = []
-    }
-  }
-  if (current.length > 0) {
-    runs.push(current)
-  }
-  return runs
-}
-
-async function emitBlobReplaceFixupsForPathPlan(
-  cwd: string,
-  commits: CommitSummary[],
-  pathPlan: Map<string, PathFoldPlan>,
-  rebaseFixShas: Set<string>,
-  rebaseFixTargets: Map<string, string>,
-  rebaseFixSubjects: Map<string, string>,
-): Promise<void> {
-  if (pathPlan.size === 0) {
-    return
-  }
-
-  const index = indexBySha(commits)
-  const pathsByTarget = new Map<string, string[]>()
-  const subjectByTarget = new Map<string, string>()
-  const blobSourceByPath = new Map<string, string>()
-  for (const [filePath, plan] of pathPlan) {
-    const list = pathsByTarget.get(plan.targetSha) ?? []
-    list.push(filePath)
-    pathsByTarget.set(plan.targetSha, list)
-    subjectByTarget.set(plan.targetSha, plan.subject)
-    blobSourceByPath.set(filePath, plan.blobSourceSha)
-  }
-
-  const orderedTargets = [...pathsByTarget.keys()].sort(
-    (left, right) => (index.get(left) ?? 0) - (index.get(right) ?? 0),
-  )
-
-  for (const targetSha of orderedTargets) {
-    const paths = pathsByTarget.get(targetSha) ?? []
-    const subject = subjectByTarget.get(targetSha) ?? 'fix(review):'
-    const indexFile = path.join(os.tmpdir(), `branch-review-fixup-${randomUUID()}.index`)
-    const env: NodeJS.ProcessEnv = { ...process.env, GIT_INDEX_FILE: indexFile }
-    let partSha: string
-    try {
-      await gitStdout(cwd, ['read-tree', targetSha], env)
-      for (const filePath of paths) {
-        const blobSourceSha = blobSourceByPath.get(filePath)
-        if (!blobSourceSha) {
-          continue
-        }
-        const ls = await gitStdout(cwd, ['ls-tree', '-z', blobSourceSha, '--', filePath])
-        if (ls.length === 0) {
-          await gitStdout(cwd, ['update-index', '--force-remove', '--', filePath], env)
-          continue
-        }
-        const entry = ls.replace(/\0$/, '')
-        const tab = entry.indexOf('\t')
-        const meta = tab >= 0 ? entry.slice(0, tab) : entry
-        const [mode, , blob] = meta.split(/\s+/)
-        if (!mode || !blob) {
-          throw new Error(`Could not read ${filePath} from ${blobSourceSha.slice(0, 7)}`)
-        }
-        await gitStdout(
-          cwd,
-          ['update-index', '--add', '--cacheinfo', `${mode},${blob},${filePath}`],
-          env,
-        )
-      }
-      const tree = (await gitStdout(cwd, ['write-tree'], env)).trim()
-      partSha = (
-        await gitStdout(cwd, ['commit-tree', tree, '-p', targetSha, '-m', subject])
-      ).trim()
-    } finally {
-      await unlink(indexFile).catch(() => {})
-    }
-
-    rebaseFixShas.add(partSha)
-    rebaseFixTargets.set(partSha, targetSha)
-    rebaseFixSubjects.set(partSha, subject)
-  }
-}
-
-/**
- * When a review-fix commit touches files that only apply onto later branch
- * commits, replace it with one partial commit per fold target.
- *
- * Consecutive tip fixes that walk back to the same feature commit are
- * coalesced: each path keeps the latest blob and the latest fold target, then
- * one blob-replace fixup per target is emitted. Mid-stack fix runs (with
- * feature commits after them) stay in their own coalesced group so later
- * feature picks still see those edits in their parents.
- */
-export async function splitFixupsForFold(
-  cwd: string,
-  commits: CommitSummary[],
-  fixCommitShas: Set<string>,
-  fixTargetBySha: Map<string, string>,
-): Promise<SplitFixupsForFoldResult> {
-  const index = indexBySha(commits)
-  const rebaseFixShas = new Set<string>()
-  const rebaseFixTargets = new Map<string, string>()
-  const rebaseFixSubjects = new Map<string, string>()
-  const runs = groupConsecutiveFixRuns(commits, fixTargetBySha)
-
-  for (const run of runs) {
-    const pathPlan = new Map<string, PathFoldPlan>()
-
-    for (const commit of run) {
-      const primaryTarget = fixTargetBySha.get(commit.sha)!
-      const groups = await partitionFixPathsByTarget(
-        cwd,
-        commits,
-        fixCommitShas,
-        commit.sha,
-        primaryTarget,
-      )
-
-      if (groups.size === 0) {
-        rebaseFixShas.add(commit.sha)
-        rebaseFixTargets.set(commit.sha, primaryTarget)
-        continue
-      }
-
-      for (const [targetSha, paths] of groups) {
-        for (const filePath of paths) {
-          const previous = pathPlan.get(filePath)
-          const previousIndex = previous ? (index.get(previous.targetSha) ?? -1) : -1
-          const nextIndex = index.get(targetSha) ?? -1
-          const targetForPath = nextIndex >= previousIndex ? targetSha : previous!.targetSha
-          pathPlan.set(filePath, {
-            targetSha: targetForPath,
-            blobSourceSha: commit.sha,
-            subject: commit.subject,
-          })
-        }
-      }
-    }
-
-    if (pathPlan.size === 0) {
-      continue
-    }
-
-    await emitBlobReplaceFixupsForPathPlan(
-      cwd,
-      commits,
-      pathPlan,
-      rebaseFixShas,
-      rebaseFixTargets,
-      rebaseFixSubjects,
-    )
-  }
-
-  if (rebaseFixShas.size === 0) {
-    for (const [fixSha, primaryTarget] of fixTargetBySha) {
-      rebaseFixShas.add(fixSha)
-      rebaseFixTargets.set(fixSha, primaryTarget)
-    }
-  }
-
-  return { rebaseFixShas, rebaseFixTargets, rebaseFixSubjects }
 }
 
 /** Maps pre-rebase branch commit shas to post-rebase shas (fix commits omitted, order preserved). */
@@ -852,9 +259,7 @@ export function buildShaRemapAfterFold(
       oldShas.push(commit.sha)
     }
   }
-  const afterShas = commitsAfter
-    .filter((commit) => !isFoldableFixCommit(commit))
-    .map((c) => c.sha)
+  const afterShas = commitsAfter.map((commit) => commit.sha)
   if (oldShas.length !== afterShas.length) {
     throw new Error(
       `Expected ${oldShas.length} commits after folding, found ${afterShas.length}.`,
@@ -955,46 +360,6 @@ export function clearMessageEdits(file: CommentsFile, appliedShas: Iterable<stri
   file.messageEdits = edits
 }
 
-async function runInteractiveRebase(
-  repoRoot: string,
-  cwd: string,
-  baseSha: string,
-  todoLines: string[],
-  rewordMessages: string[] = [],
-): Promise<void> {
-  const todoBody = `${todoLines.join('\n')}\n`
-  const todoPath = path.join(repoRoot, '.branch-review', 'rebase-todo.txt')
-  await writeFile(todoPath, todoBody, 'utf8')
-
-  const sequenceEditor = `sh -c 'cp "${todoPath}" "$1"' sh`
-
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    GIT_SEQUENCE_EDITOR: sequenceEditor,
-  }
-
-  if (rewordMessages.length > 0) {
-    const queuePath = path.join(repoRoot, '.branch-review', 'reword-queue.txt')
-    await writeFile(queuePath, `${rewordMessages.join('\n')}\n`, 'utf8')
-    const helper = fileURLToPath(new URL('./reword-from-queue.mjs', import.meta.url))
-    env.GIT_EDITOR = `node "${helper}" "$1" "${queuePath}"`
-  }
-
-  try {
-    await execFileAsync('git', ['rebase', '-i', baseSha], {
-      cwd,
-      env,
-      maxBuffer: 16 * 1024 * 1024,
-    })
-  } catch (error) {
-    await execFileAsync('git', ['rebase', '--abort'], { cwd }).catch(() => {})
-    const detail = error instanceof Error ? error.message : String(error)
-    throw new RebaseConflictError(
-      `Nothing was applied. Rebase conflicted while folding fixup commits.\n${detail}`,
-    )
-  }
-}
-
 export type ApplyReviewFixesResult = {
   /** Fix-up (`fixup!` and `fix(review):`) commits folded into their target commits. */
   folded: number
@@ -1022,8 +387,8 @@ export type ApplyReviewFixesOptions = {
   /**
    * Explicit stage to run:
    * - `'comments'`: apply open comments only by adding new commits (never folds fixups or applies message edits).
-   * - `'cleanup'`: fold fixup/`fix(review):` commits and apply commit message edits (requires 0 open comments).
-   * When omitted, runs `'comments'` if open comments exist, otherwise `'cleanup'`.
+   * - `'cleanup'`: apply fixup guidance, fold fixes and write saved messages.
+   * When omitted, applies ordinary comments first, otherwise runs cleanup.
    */
   mode?: ApplyReviewFixesMode
 }
@@ -1042,10 +407,8 @@ type FoldPassResult = {
 /**
  * Staged apply and cleanup for the review branch. Runs in a scratch worktree and
  * publishes the review branch only when every step succeeds with no conflicts:
- * - Stage 1 (when open comments exist): applies open comments ONLY by adding new
- *   commits on top of HEAD; never folds fixup commits or applies message edits.
- * - Stage 2 (when 0 open comments remain): auto-squashes `fixup!` commits, folds
- *   `fix(review):` commits, and applies edited commit messages.
+ * - Stage 1 adds fixes for ordinary comments without rewriting history.
+ * - Stage 2 applies fixup commit instructions and saved messages during autosquash.
  */
 export async function applyReviewFixes(
   repoPath: string,
@@ -1077,8 +440,12 @@ async function applyReviewFixesLocked(
     resolveForkPoint(root, baseBranch, reviewBranch),
   ])
 
-  const openComments = openCommentsToApply(commentsFileInitial.comments)
   const fixCommitsInitial = commitsInitial.filter(isFoldableFixCommit)
+  const fixes = new Set(fixCommitsInitial.map((commit) => commit.sha))
+  const isGuidance = (comment: Comment) => comment.kind === 'commit' && fixes.has(comment.commitSha)
+  const open = openCommentsToApply(commentsFileInitial.comments)
+  const guidance = open.filter(isGuidance)
+  const openComments = open.filter((comment) => !isGuidance(comment))
   const initialMessageEdits = commentsFileInitial.messageEdits ?? {}
   const initialEditShas = messageEditShasOnBranch(commitsInitial, initialMessageEdits)
 
@@ -1101,11 +468,15 @@ async function applyReviewFixesLocked(
       )
     }
   } else if (requestedMode === 'comments') {
-    if (openComments.length === 0) {
-      throw Object.assign(
-        new Error('Nothing to apply. There are no open comments.'),
-        { status: 400 },
+    if (!openComments.length && guidance.length) {
+      throw new PlanConflictError(
+        'Use Clean up commits to apply fixup instructions and rewrite history.',
       )
+    }
+    if (openComments.length === 0) {
+      throw Object.assign(new Error('Nothing to apply. There are no open comments.'), {
+        status: 400,
+      })
     }
   } else if (
     openComments.length === 0 &&
@@ -1120,14 +491,13 @@ async function applyReviewFixesLocked(
     )
   }
 
-  const runCommentsStage =
-    requestedMode === 'comments' || (requestedMode === undefined && openComments.length > 0)
+  const runCommentsStage = openComments.length > 0
   const worktree = await ensurePlanWorktree(root, reviewBranch)
 
   let planRun: WorktreePlanRun | null = null
   let postFold: FoldPassResult | null = null
 
-  if (runCommentsStage) {
+  if (runCommentsStage || guidance.length) {
     planRun = await runPlanInWorktree({
       repoPath,
       worktree,
@@ -1135,16 +505,22 @@ async function applyReviewFixesLocked(
       baseBranch,
       baseSha,
       commitsBefore: commitsInitial,
-      openComments,
+      openComments: runCommentsStage ? openComments : guidance,
       messageEdits: {},
-      additiveOnly: true,
+      additiveOnly: runCommentsStage,
+      regroupFixups: !runCommentsStage,
       autoApplyDriver: config.autoApplyDriver,
       autoApplyModel: config.autoApplyModel,
       env: options.env,
     })
-  } else {
+  }
+  if (!runCommentsStage) {
+    const pieces = await validateRegroupPlan(worktree, commitsInitial, guidance, planRun)
     postFold = await runFoldAndRewordInWorktree({
-      root,
+      pieces,
+      config,
+      env: options.env,
+      oldTip,
       worktree,
       baseBranch,
       baseSha,
@@ -1153,16 +529,32 @@ async function applyReviewFixesLocked(
       comments: commentsFileInitial.comments,
       messageEdits: initialMessageEdits,
     })
+    const { remap } = postFold
+    for (const entry of planRun?.report.comments ?? []) {
+      const source = guidance.find((comment) => comment.id === entry.id)!.commitSha
+      const owners = pieces.get(source)!.map(({ target }) => remap.get(target)!.slice(0, 10))
+      entry.summary = `Folded into ${owners.join(', ')}.`
+    }
   }
 
   const finalTip = (await gitStdout(worktree, ['rev-parse', 'HEAD'])).trim()
   let backupRef: string | null = null
-  if (finalTip !== oldTip) {
-    backupRef = await publishRewrittenBranch(root, reviewBranch, oldTip, finalTip)
-  }
-
   let droppedMessageEdits = 0
-  await mutateComments(repoPath, reviewBranch, baseBranch, (file) => {
+  await mutateComments(repoPath, reviewBranch, baseBranch, async (file) => {
+    if (postFold) {
+      const current = file.comments.filter((comment) => !comment.resolved)
+      if (
+        reviewInstructions(current) !== reviewInstructions(guidance) ||
+        JSON.stringify(file.messageEdits ?? {}) !== JSON.stringify(initialMessageEdits)
+      ) {
+        throw new PlanConflictError(
+          'Review instructions changed during cleanup. Nothing was applied.',
+        )
+      }
+    }
+    if (finalTip !== oldTip) {
+      backupRef = await publishRewrittenBranch(root, reviewBranch, oldTip, finalTip)
+    }
     if (planRun) {
       const planApplied = applyPlanReportToCommentsFile(file, planRun)
       droppedMessageEdits = planApplied.droppedMessageEdits
@@ -1192,12 +584,140 @@ async function applyReviewFixesLocked(
     messagesApplied,
     commentsApplied: planRun?.applied ?? 0,
     commentsAnswered: planRun?.answered ?? 0,
-    historyRewritten: false,
+    historyRewritten: Boolean(postFold && guidance.length),
     backupRef,
     messageEditsDropped: droppedMessageEdits,
     headSha: finalTip,
   }
   return result
+}
+
+function reviewInstructions(comments: Comment[]): string {
+  const threads = comments
+    .map(({ id, commitSha, body, replies }) => ({ id, commitSha, body, replies }))
+    .sort((a, b) => a.id.localeCompare(b.id))
+  const snapshot = JSON.stringify(threads)
+  return snapshot
+}
+
+async function validateRegroupPlan(
+  cwd: string,
+  commits: CommitSummary[],
+  guidance: Comment[],
+  plan: WorktreePlanRun | null,
+): Promise<Map<string, Piece[]>> {
+  const groups = new Map<string, Piece[]>()
+  if (!plan) return groups
+  const expected = new Set(guidance.map((comment) => comment.commitSha))
+  const used = new Set(commits.map((commit) => commit.sha))
+  for (const { old, new: shas } of plan.report.commits) {
+    if (!expected.delete(old) || !shas.length) {
+      throw new PlanConflictError('Unexpected or empty fixup group. Nothing was applied.')
+    }
+    const index = commits.findIndex((commit) => commit.sha === old)
+    const owners = commits.slice(0, index).filter((commit) => !isFoldableFixCommit(commit))
+    const pieces: Piece[] = []
+    let parent = (await gitStdout(cwd, ['rev-parse', `${old}^`])).trim()
+    const originalParent = parent
+    let tree = (await gitStdout(cwd, ['rev-parse', `${parent}^{tree}`])).trim()
+    const changes: string[] = []
+    for (const sha of shas) {
+      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) || used.has(sha)) {
+        throw new PlanConflictError('Invalid or repeated regroup commit. Nothing was applied.')
+      }
+      used.add(sha)
+      const details = await gitStdout(cwd, ['show', '-s', '--format=%P%x00%T%x00%s%x00%b', sha])
+      const [parents, nextTree, subject, body] = details.split('\0')
+      const target = body?.trim().match(/^Review-Target: ([a-f0-9]+)$/)?.[1]
+      const owner = owners.find((commit) => commit.sha === target)
+      if (
+        !owner ||
+        parents !== parent ||
+        !nextTree ||
+        tree === nextTree ||
+        subject !== `fixup! ${owner.subject}` ||
+        pieces.some((piece) => piece.target === target)
+      ) {
+        throw new PlanConflictError(
+          `Invalid piece or owner for ${old.slice(0, 10)}. Nothing was applied.`,
+        )
+      }
+      if (shas.length > 1) {
+        const lines = await changedLines(cwd, parent, sha)
+        changes.push(...lines)
+      }
+      pieces.push({ sha, target: owner.sha, subject })
+      parent = sha
+      tree = nextTree
+    }
+    const originalTree = await gitStdout(cwd, ['rev-parse', `${old}^{tree}`])
+    if (tree !== originalTree.trim()) {
+      throw new PlanConflictError(
+        'The pieces do not reproduce the original fixup. Nothing was applied.',
+      )
+    }
+    if (pieces.length > 1) {
+      const original = await changedLines(cwd, originalParent, old)
+      original.sort()
+      changes.sort()
+      if (JSON.stringify(original) !== JSON.stringify(changes)) {
+        throw new PlanConflictError(
+          'The split added or removed unrelated edits. Nothing was applied.',
+        )
+      }
+    }
+    for (const comment of guidance.filter((entry) => entry.commitSha === old)) {
+      const instruction = latestReviewerInstruction(comment)
+      if (pieces.length === 1 && /\b(split|pieces|separate|divide)\b/i.test(instruction)) {
+        throw new PlanConflictError('The agent did not split the fixup. Nothing was applied.')
+      }
+      for (const [prefix] of instruction.matchAll(/\b[a-f0-9]{7,64}\b/gi)) {
+        const matches = owners.filter((commit) => commit.sha.startsWith(prefix.toLowerCase()))
+        if (matches.length !== 1 || !pieces.some((piece) => piece.target === matches[0]!.sha)) {
+          throw new PlanConflictError(
+            `Cannot confirm requested owner ${prefix}. Nothing was applied.`,
+          )
+        }
+      }
+    }
+    groups.set(old, pieces)
+  }
+  if (expected.size) {
+    throw new PlanConflictError(
+      'Missing fixup instructions in the regroup plan. Nothing was applied.',
+    )
+  }
+  return groups
+}
+
+/** Checks for temporary edits that cancel out across pieces despite an identical final tree. */
+async function changedLines(cwd: string, from: string, to: string): Promise<string[]> {
+  const patch = await gitStdout(cwd, [
+    'diff',
+    '--no-renames',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-color',
+    '-U0',
+    from,
+    to,
+  ])
+  const changes: string[] = []
+  let file = ''
+  let inHunk = false
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      file = line
+      inHunk = false
+    } else if (line.startsWith('@@ ')) {
+      inHunk = true
+    } else if (inHunk && /^[+-]/.test(line)) {
+      changes.push(`${file}\0${line}`)
+    } else if (/^(Binary files|old mode|new mode)/.test(line)) {
+      throw new PlanConflictError('Cannot verify a split with binary or mode changes.')
+    }
+  }
+  return changes
 }
 
 function messageEditShasOnBranch(
@@ -1211,8 +731,11 @@ function messageEditShasOnBranch(
   return shas
 }
 
-async function runFoldAndRewordInWorktree(input: {
-  root: string
+type FoldInput = {
+  pieces: Map<string, Piece[]>
+  config: ReviewConfig
+  env?: NodeJS.ProcessEnv
+  oldTip: string
   worktree: string
   baseBranch: string
   baseSha: string
@@ -1220,37 +743,29 @@ async function runFoldAndRewordInWorktree(input: {
   fixCommits: CommitSummary[]
   comments: Comment[]
   messageEdits: Record<string, MessageEdit>
-}): Promise<FoldPassResult> {
-  const fixCommitShas = new Set(input.fixCommits.map((commit) => commit.sha))
-  const fixTargetBySha =
-    input.fixCommits.length > 0
-      ? resolveReviewFixTargets(input.commits, input.fixCommits, input.comments)
-      : new Map<string, string>()
+}
 
-  const { combinedTargets, fixSubjects } = await buildCombinedFoldTargets(
-    input.worktree,
+async function runFoldAndRewordInWorktree(input: FoldInput): Promise<FoldPassResult> {
+  const fixCommitShas = new Set(input.fixCommits.map((commit) => commit.sha))
+  const fixTargetBySha = resolveReviewFixTargets(
     input.commits,
     input.fixCommits,
-    fixCommitShas,
-    fixTargetBySha,
+    input.comments,
+    input.pieces,
   )
-
-  const { lines: todoLines, rewordMessages } = buildFixupRebaseTodo(
-    input.commits,
-    fixCommitShas,
-    combinedTargets,
-    input.messageEdits,
-    fixSubjects,
-  )
-
-  await runInteractiveRebase(input.root, input.worktree, input.baseSha, todoLines, rewordMessages)
+  await runInteractiveRebase(input, fixTargetBySha)
 
   const commitsAfter = await listCommitsNotInBase(input.worktree, input.baseBranch, 'HEAD')
   const remap = buildShaRemapAfterFold(input.commits, fixCommitShas, commitsAfter)
 
   const affectedTargetsAfterRemap = new Set<string>()
-  for (const targetSha of combinedTargets.values()) {
-    affectedTargetsAfterRemap.add(remap.get(targetSha) ?? targetSha)
+  for (const [fixSha, targetSha] of fixTargetBySha) {
+    const next = remap.get(targetSha)!
+    remap.set(fixSha, next)
+    affectedTargetsAfterRemap.add(next)
+    for (const piece of input.pieces.get(fixSha) ?? []) {
+      affectedTargetsAfterRemap.add(remap.get(piece.target)!)
+    }
   }
 
   const rewordedShasAfterRemap = input.commits
@@ -1268,53 +783,126 @@ async function runFoldAndRewordInWorktree(input: {
     affectedTargetsAfterRemap,
     rewordedShasAfterRemap,
     foldedCount: input.fixCommits.length,
-    messagesApplied: rewordMessages.length,
+    messagesApplied: rewordedShasAfterRemap.length,
   }
   return result
 }
 
-async function buildCombinedFoldTargets(
-  cwd: string,
-  commits: CommitSummary[],
-  fixCommits: CommitSummary[],
-  fixCommitShas: Set<string>,
-  fixTargetBySha: Map<string, string>,
-): Promise<{
-  combinedTargets: Map<string, string>
-  fixSubjects: Map<string, string>
-}> {
-  const reviewFixTargets = new Map<string, string>()
-  const gitFixupTargets = new Map<string, string>()
-
-  for (const fix of fixCommits) {
-    const targetSha = fixTargetBySha.get(fix.sha)
-    if (!targetSha) continue
-    if (isReviewFixCommit(fix)) {
-      reviewFixTargets.set(fix.sha, targetSha)
-    } else {
-      gitFixupTargets.set(fix.sha, targetSha)
-    }
+async function runInteractiveRebase(input: FoldInput, targets: Map<string, string>): Promise<void> {
+  const cwd = input.worktree
+  const dir = await mkdtemp(path.join(tmpdir(), 'branch-review-rebase-'))
+  const env = {
+    ...process.env,
+    BRANCH_REVIEW_REBASE: dir,
+    BRANCH_REVIEW_EDITOR: fileURLToPath(new URL('./autosquash-editor.mjs', import.meta.url)),
+    GIT_SEQUENCE_EDITOR: 'node "$BRANCH_REVIEW_EDITOR"',
+    GIT_EDITOR: ':',
   }
-
-  const split =
-    reviewFixTargets.size > 0
-      ? await splitFixupsForFold(cwd, commits, fixCommitShas, reviewFixTargets)
-      : {
-          rebaseFixShas: new Set<string>(),
-          rebaseFixTargets: new Map<string, string>(),
-          rebaseFixSubjects: new Map<string, string>(),
+  const rebase = ['-c', 'rebase.abbreviateCommands=false', '-c', 'rerere.enabled=false', 'rebase']
+  try {
+    const plan = input.commits.map((commit) => {
+      const edit = input.messageEdits[commit.sha]
+      const target = targets.get(commit.sha)
+      if (edit && target) throw new Error('Cannot reword a fixup that will be removed.')
+      const message = edit ? formatCommitMessage(commit, edit) : undefined
+      return { sha: commit.sha, target, message, pieces: input.pieces.get(commit.sha) }
+    })
+    await writeFile(path.join(dir, 'plan.json'), JSON.stringify(plan))
+    let args = [
+      '-i',
+      '--autosquash',
+      '--no-update-refs',
+      '--no-autostash',
+      '--empty=keep',
+      input.baseSha,
+    ]
+    const attempted = new Set<string>()
+    while (true) {
+      try {
+        await gitStdout(cwd, [...rebase, ...args], env)
+        break
+      } catch (error) {
+        const unmerged = await gitStdout(cwd, ['diff', '--name-only', '--diff-filter=U', '-z'])
+        if (!unmerged) throw error
+        const replay = (await gitStdout(cwd, ['rev-parse', 'REBASE_HEAD'])).trim()
+        const piece = [...input.pieces.values()].flat().find((entry) => entry.sha === replay)
+        const commit = piece ?? input.commits.find((entry) => entry.sha === replay)
+        if (attempted.has(replay) || !commit) {
+          throw error
         }
-
-  const combinedTargets = new Map<string, string>()
-  for (const [fixSha, targetSha] of split.rebaseFixTargets) {
-    combinedTargets.set(fixSha, targetSha)
+        attempted.add(replay)
+        const paths = unmerged.split('\0').filter(Boolean)
+        await resolveRebaseConflict(input, commit, piece?.target ?? targets.get(replay), paths)
+        args = ['--continue']
+      }
+    }
+    const trees = await gitStdout(cwd, ['rev-parse', `${input.oldTip}^{tree}`, 'HEAD^{tree}'])
+    const [before, after] = trees.trim().split('\n')
+    if (before !== after) throw new Error('The final tree differs from the original review tip.')
+    const status = await gitStdout(cwd, ['status', '--porcelain'])
+    if (status) throw new Error('The rebase left uncommitted changes.')
+  } catch (error) {
+    await gitStdout(cwd, ['rebase', '--abort']).catch(() => {})
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new RebaseConflictError(`Nothing was applied. Could not complete the rebase.\n${detail}`)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
-  for (const [fixSha, targetSha] of gitFixupTargets) {
-    combinedTargets.set(fixSha, targetSha)
-  }
+}
 
-  const result = { combinedTargets, fixSubjects: split.rebaseFixSubjects }
-  return result
+async function resolveRebaseConflict(
+  input: FoldInput,
+  commit: Pick<CommitSummary, 'sha' | 'subject'>,
+  target: string | undefined,
+  paths: string[],
+): Promise<void> {
+  const cwd = input.worktree
+  const before = await conflictState(cwd)
+  const driver = await resolveApplyDriver(input.config.autoApplyDriver)
+  const prompt = [
+    'Resolve only the current Git rebase conflict in this scratch worktree.',
+    `Replaying ${commit.sha} (${commit.subject}). Original final tree: ${input.oldTip}.`,
+    target
+      ? `Fold this fix into reviewed commit ${target}.`
+      : 'Replay this later commit separately.',
+    `Only edit these unmerged paths: ${JSON.stringify(paths)}.`,
+    'Keep the change in its reviewed commit. Preserve the intent of later commits when replayed.',
+    'Use the current patch and index stages for context. Do not copy the final tree over intermediate commits.',
+    'Do not stage, commit, change history, run rebase, push, or touch any other worktree.',
+    'If unsure, leave conflicts intact. Otherwise remove conflict markers and finish with BRANCH_REVIEW_RESOLVED.',
+  ].join('\n')
+  const output = await runApplyDriver(
+    driver,
+    cwd,
+    prompt,
+    'edit',
+    input.env,
+    input.config.autoApplyModel,
+  )
+  const after = await conflictState(cwd)
+  if (before !== after || !output.trim().endsWith('BRANCH_REVIEW_RESOLVED')) {
+    throw new Error(`The agent did not safely resolve ${commit.sha}.`)
+  }
+  await gitStdout(cwd, ['--literal-pathspecs', 'add', '-A', '--', ...paths])
+  const remaining = await gitStdout(cwd, ['ls-files', '-u'])
+  const unstaged = await gitStdout(cwd, ['diff', '--name-only'])
+  const untracked = await gitStdout(cwd, ['ls-files', '--others', '--exclude-standard'])
+  if (remaining || unstaged || untracked) {
+    throw new Error('Unresolved conflicts or unrelated changes remain.')
+  }
+  await gitStdout(cwd, ['--literal-pathspecs', 'diff', '--cached', '--check', '--', ...paths])
+}
+
+async function conflictState(cwd: string): Promise<string> {
+  const gitDir = (await gitStdout(cwd, ['rev-parse', '--absolute-git-dir'])).trim()
+  const state = await Promise.all([
+    gitStdout(cwd, ['rev-parse', 'HEAD', 'REBASE_HEAD']),
+    gitStdout(cwd, ['diff', '--cached', '--raw', '--no-abbrev', '-z']),
+    gitStdout(cwd, ['ls-files', '--unmerged', '-z']),
+    readFile(path.join(gitDir, 'rebase-merge', 'git-rebase-todo'), 'utf8'),
+    readFile(path.join(gitDir, 'rebase-merge', 'head-name'), 'utf8'),
+  ])
+  return state.join('\0')
 }
 
 function applyFoldPassToCommentsFile(file: CommentsFile, pass: FoldPassResult): void {
