@@ -243,4 +243,43 @@ describe('tickRepo', () => {
       await fixture.cleanup()
     }
   })
+
+  test('when the cherry-picked fix is already on the review branch then the comment resolves without an apply commit', async () => {
+    const fixture = await createFixtureRepo()
+    const bin = await createFakeBin({
+      'cursor-agent': [
+        'echo "// named handler" >> calc.js',
+        `echo "// named handler" >> "${fixture.repoPath}/calc.js"`,
+        `git -C "${fixture.repoPath}" add calc.js`,
+        `git -C "${fixture.repoPath}" commit --quiet -m "fix(review): Apply named handlers across branch"`,
+        'echo done',
+      ].join('\n'),
+    })
+    try {
+      const id = await seedSentComment(
+        fixture,
+        { autoApplyDriver: 'cursor' },
+        'Move inline handler to named handler',
+      )
+
+      await withEnv({ ...GIT_IDENTITY, PATH: `${bin.dir}:${process.env.PATH}` }, () =>
+        tickRepo(fixture.repoPath),
+      )
+
+      const comment = await readOne(fixture, id)
+      const tipSubject = (await git(fixture.repoPath, ['log', '-1', '--format=%s', 'feat/sum'])).trim()
+      const statusAfter = (await git(fixture.repoPath, ['status', '--porcelain'])).trim()
+      assert.equal(comment.resolved, true)
+      assert.equal(comment.applyError, undefined)
+      assert.equal(comment.applyCommitSha, undefined)
+      assert.equal(comment.dispatched, undefined)
+      assert.equal(comment.replies?.length, 1)
+      assert.equal(comment.replies?.[0]?.body, 'Changes are already present on the branch.')
+      assert.equal(tipSubject, 'fix(review): Apply named handlers across branch')
+      assert.equal(statusAfter, '')
+    } finally {
+      await bin.cleanup()
+      await fixture.cleanup()
+    }
+  })
 })

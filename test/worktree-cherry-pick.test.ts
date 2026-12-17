@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { realpathSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { access, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
 import {
@@ -49,6 +49,7 @@ test('cherryPickOntoReviewBranch advances review branch while another branch is 
   const workingTip = (await git(repoPath, ['rev-parse', 'feat/working'])).trim()
 
   assert.notEqual(reviewTipBefore, reviewTipAfter)
+  assert.ok(reviewCommitSha)
   assert.equal(reviewTipAfter, reviewCommitSha)
   assert.equal(workingHead, workingTip)
   assert.equal((await git(repoPath, ['show', '-s', '--format=%s', reviewCommitSha])).trim(), 'Update on branch-review/auto-apply')
@@ -190,4 +191,76 @@ test('resolveReviewBranchGitCwd and cherry-pick use a sibling worktree that alre
   const publishPath = await ensureReviewPublishWorktree(repoPath, 'feat/review')
   const publishAbbrev = (await git(publishPath, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()
   assert.equal(publishAbbrev, 'HEAD')
+})
+
+test('when cherry-picked commit changes are already on the review branch then skips cleanly and leaves no cherry-pick in progress', async (t) => {
+  let fixture: Fixture | undefined
+  t.after(async () => {
+    await fixture?.cleanup()
+  })
+
+  fixture = await createFixtureRepo()
+  const { repoPath } = fixture
+  await git(repoPath, ['checkout', '--quiet', '-b', 'feat/review'])
+  await writeFile(`${repoPath}/handler.ts`, 'onClick={() => submit()}\n', 'utf8')
+  await git(repoPath, ['add', 'handler.ts'])
+  await git(repoPath, ['commit', '--quiet', '-m', 'Add inline handler'])
+  const baseReviewSha = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+  await git(repoPath, ['checkout', '--quiet', '-b', 'branch-review/auto-apply', baseReviewSha])
+  await writeFile(`${repoPath}/handler.ts`, 'onClick={handleSubmit}\n', 'utf8')
+  await git(repoPath, ['add', 'handler.ts'])
+  await git(repoPath, ['commit', '--quiet', '-m', 'fix(review): Move handler to named function'])
+  const duplicatePickSha = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+  await git(repoPath, ['checkout', '--quiet', 'feat/review'])
+  await writeFile(`${repoPath}/handler.ts`, 'onClick={handleSubmit}\n', 'utf8')
+  await git(repoPath, ['add', 'handler.ts'])
+  await git(repoPath, ['commit', '--quiet', '-m', 'fix(review): Apply named handlers across branch'])
+  const reviewTipBefore = (await git(repoPath, ['rev-parse', 'feat/review'])).trim()
+
+  const result = await cherryPickOntoReviewBranch(repoPath, 'feat/review', duplicatePickSha)
+
+  const reviewTipAfter = (await git(repoPath, ['rev-parse', 'feat/review'])).trim()
+  const statusAfter = (await git(repoPath, ['status', '--porcelain'])).trim()
+  const cherryPickHeadPath = path.resolve(
+    repoPath,
+    (await git(repoPath, ['rev-parse', '--git-path', 'CHERRY_PICK_HEAD'])).trim(),
+  )
+  assert.equal(result, null)
+  assert.equal(reviewTipAfter, reviewTipBefore)
+  assert.equal(statusAfter, '')
+  await assert.rejects(access(cherryPickHeadPath))
+})
+
+test('when a cherry-pick has a conflict then aborts and throws', async (t) => {
+  let fixture: Fixture | undefined
+  t.after(async () => {
+    await fixture?.cleanup()
+  })
+
+  fixture = await createFixtureRepo()
+  const { repoPath } = fixture
+  await git(repoPath, ['checkout', '--quiet', '-b', 'feat/review'])
+  await writeFile(`${repoPath}/handler.ts`, 'const value = 1\n', 'utf8')
+  await git(repoPath, ['add', 'handler.ts'])
+  await git(repoPath, ['commit', '--quiet', '-m', 'Seed handler'])
+  const seedSha = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+  await git(repoPath, ['checkout', '--quiet', '-b', 'branch-review/auto-apply', seedSha])
+  await writeFile(`${repoPath}/handler.ts`, 'const value = 2\n', 'utf8')
+  await git(repoPath, ['add', 'handler.ts'])
+  await git(repoPath, ['commit', '--quiet', '-m', 'Change value to 2'])
+  const conflictingPickSha = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+  await git(repoPath, ['checkout', '--quiet', 'feat/review'])
+  await writeFile(`${repoPath}/handler.ts`, 'const value = 3\n', 'utf8')
+  await git(repoPath, ['add', 'handler.ts'])
+  await git(repoPath, ['commit', '--quiet', '-m', 'Change value to 3'])
+
+  await assert.rejects(() => cherryPickOntoReviewBranch(repoPath, 'feat/review', conflictingPickSha))
+
+  const statusAfter = (await git(repoPath, ['status', '--porcelain'])).trim()
+  const cherryPickHeadPath = path.resolve(
+    repoPath,
+    (await git(repoPath, ['rev-parse', '--git-path', 'CHERRY_PICK_HEAD'])).trim(),
+  )
+  assert.equal(statusAfter, '')
+  await assert.rejects(access(cherryPickHeadPath))
 })

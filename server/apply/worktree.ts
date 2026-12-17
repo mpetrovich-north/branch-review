@@ -251,13 +251,14 @@ export function isReviewPublishGitCwd(root: string, cwd: string): boolean {
 
 /**
  * Cherry-picks `commitSha` onto `reviewBranch`, using a hidden worktree when that branch is
- * not checked out in any existing worktree.
+ * not checked out in any existing worktree. Returns null when the commit's changes are already
+ * present on `reviewBranch` and the empty cherry-pick is skipped.
  */
 export async function cherryPickOntoReviewBranch(
   repoPath: string,
   reviewBranch: string,
   commitSha: string,
-): Promise<string> {
+): Promise<string | null> {
   const root = await getRepoRoot(repoPath)
   const cwd = await resolveReviewBranchGitCwd(root, reviewBranch)
   if (isReviewPublishGitCwd(root, cwd)) {
@@ -267,6 +268,16 @@ export async function cherryPickOntoReviewBranch(
   try {
     await execFileAsync('git', ['cherry-pick', commitSha], { cwd })
   } catch (error) {
+    const empty = await isEmptyCherryPick(cwd, error)
+    if (empty) {
+      try {
+        await execFileAsync('git', ['cherry-pick', '--skip'], { cwd })
+        return null
+      } catch (skipError) {
+        await execFileAsync('git', ['cherry-pick', '--abort'], { cwd }).catch(() => {})
+        throw skipError
+      }
+    }
     await execFileAsync('git', ['cherry-pick', '--abort'], { cwd }).catch(() => {})
     throw error
   }
@@ -276,7 +287,64 @@ export async function cherryPickOntoReviewBranch(
   }
 
   const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd })
-  return stdout.trim()
+  const headSha = stdout.trim()
+  return headSha
+}
+
+async function isEmptyCherryPick(cwd: string, error: unknown): Promise<boolean> {
+  const output = extractExecErrorText(error)
+  const reportsEmpty =
+    /the previous cherry-pick is now empty/i.test(output) ||
+    /nothing to commit/i.test(output)
+  if (!reportsEmpty) {
+    return false
+  }
+
+  const hasConflicts = await hasUnmergedPaths(cwd)
+  if (hasConflicts) {
+    return false
+  }
+
+  const hasStaged = await hasStagedDiff(cwd)
+  return !hasStaged
+}
+
+function extractExecErrorText(error: unknown): string {
+  if (!error || typeof error !== 'object') {
+    return String(error)
+  }
+  const parts: string[] = []
+  const record = error as { message?: unknown; stdout?: unknown; stderr?: unknown }
+  if (typeof record.message === 'string') {
+    parts.push(record.message)
+  }
+  if (typeof record.stdout === 'string') {
+    parts.push(record.stdout)
+  }
+  if (typeof record.stderr === 'string') {
+    parts.push(record.stderr)
+  }
+  const joined = parts.join('\n')
+  return joined
+}
+
+async function hasUnmergedPaths(cwd: string): Promise<boolean> {
+  const { stdout } = await execFileAsync(
+    'git',
+    ['diff', '--name-only', '--diff-filter=U'],
+    { cwd },
+  )
+  const hasAny = stdout.trim() !== ''
+  return hasAny
+}
+
+async function hasStagedDiff(cwd: string): Promise<boolean> {
+  try {
+    await execFileAsync('git', ['diff', '--cached', '--quiet'], { cwd })
+    return false
+  } catch {
+    return true
+  }
 }
 /** Path of the scratch worktree where Apply comments may rewrite history. */
 export function planWorktreePath(repoPath: string): string {

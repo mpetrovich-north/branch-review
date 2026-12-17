@@ -290,15 +290,23 @@ async function runOneApply(
       }
       const current = file.comments[index]!
       const now = new Date().toISOString()
-      const shortSha = reviewCommitSha.slice(0, 7)
+      const replyBody = reviewCommitSha
+        ? `Applied in commit ${reviewCommitSha.slice(0, 7)}.`
+        : 'Changes are already present on the branch.'
       const agentReply = {
         id: ulid(),
         role: 'agent' as const,
-        body: `Applied in commit ${shortSha}.`,
+        body: replyBody,
         createdAt: now,
       }
       current.replies = [...(current.replies ?? []), agentReply]
-      current.applyCommitSha = reviewCommitSha
+      if (reviewCommitSha) {
+        current.applyCommitSha = reviewCommitSha
+      } else {
+        delete current.applyCommitSha
+        delete current.dispatched
+        delete current.dispatchedAt
+      }
       current.resolved = true
       current.resolvedAt = now
       delete current.applyingAt
