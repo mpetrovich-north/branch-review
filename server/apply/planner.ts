@@ -91,12 +91,16 @@ export type PlanPromptInput = {
   commits: CommitSummary[]
   comments: Comment[]
   messageEdits: Record<string, MessageEdit>
+  additiveOnly?: boolean
 }
 
 /** Builds the one prompt that carries all open feedback to the agent. */
 export function buildPlanPrompt(input: PlanPromptInput): string {
+  const additiveOnly = input.additiveOnly === true
   const lines: string[] = [
-    'You are applying ALL open code review feedback for one git branch, in one pass.',
+    additiveOnly
+      ? 'You are applying ALL open code review comments for one git branch by adding new commits on top of HEAD.'
+      : 'You are applying ALL open code review feedback for one git branch, in one pass.',
     `You are in a scratch git worktree on branch "branch-review/plan". It starts at the tip of "${input.reviewBranch}".`,
     `The base branch is "${input.baseBranch}". Only commits in ${input.baseBranch}..HEAD may change. Never commit onto the base branch.`,
     '',
@@ -112,7 +116,7 @@ export function buildPlanPrompt(input: PlanPromptInput): string {
     lines.push(...commentThread(comment))
   }
 
-  const editEntries = Object.entries(input.messageEdits)
+  const editEntries = additiveOnly ? [] : Object.entries(input.messageEdits)
   if (editEntries.length > 0) {
     lines.push('', '--- Reviewer commit message edits ---')
     lines.push('If you rewrite one of these commits, use the new message. Otherwise leave it, the tool applies it later.')
@@ -123,17 +127,34 @@ export function buildPlanPrompt(input: PlanPromptInput): string {
     }
   }
 
+  if (additiveOnly) {
+    lines.push(
+      '',
+      '--- Rules ---',
+      '1. Read all comments before you change anything. Apply all open comments by adding new commits on top of HEAD.',
+      '2. You may edit files and create new commits with git commit. Never rewrite, amend, rebase, reset, reorder, split, combine, or drop existing commits. Every existing commit up to the starting HEAD must remain an untouched ancestor of the final HEAD.',
+      '3. For each code fix, add a new commit on top of HEAD (for example "fix(review): <short summary>" with a body line "Applies review comment <comment id>.", or "fixup! <target commit subject>"). Do NOT squash existing fixup commits and do NOT edit commit messages.',
+      '4. A comment that is a question needs an answer in "summary" and no code change.',
+      '5. Never push. Never touch other branches or remotes. Never use --no-verify. If a hook fails, fix the cause and retry.',
+      '6. If any comment cannot be applied cleanly by adding a new commit (for example it conflicts with another comment or asks to rewrite/split/combine/reorder/drop commits), mark it "conflict", explain why in "summary", and name any conflicting comments in "conflictsWith". Then stop. The tool throws away all your work when any comment conflicts.',
+      '7. When you finish, no rebase may be in progress, the working tree must be clean, and HEAD must be equal to or a descendant of the starting HEAD.',
+    )
+  } else {
+    lines.push(
+      '',
+      '--- Rules ---',
+      '1. Read all comments before you change anything. Choose the order of work that satisfies all of them.',
+      '2. You may edit files and run git (commit, rebase, reset, cherry-pick). Rebase without an interactive editor. Set GIT_SEQUENCE_EDITOR and GIT_EDITOR to scripts.',
+      '3. A comment may ask to split, combine, reorder, drop or reword commits, or to change code. Do what it asks.',
+      '4. A comment that is a question needs an answer in "summary" and no change.',
+      '5. Keep the final tree the same as before unless a comment asks for a code change.',
+      '6. Never push. Never touch other branches or remotes. Never use --no-verify. If a hook fails, fix the cause and retry.',
+      '7. If some comments cannot all be satisfied, even after you try another order, mark them "conflict", explain why in "summary", and name the other comments in "conflictsWith". Then stop. The tool throws away all your work when any comment conflicts.',
+      '8. When you finish, no rebase may be in progress, the working tree must be clean, and HEAD must be the final commit.',
+    )
+  }
+
   lines.push(
-    '',
-    '--- Rules ---',
-    '1. Read all comments before you change anything. Choose the order of work that satisfies all of them.',
-    '2. You may edit files and run git (commit, rebase, reset, cherry-pick). Rebase without an interactive editor. Set GIT_SEQUENCE_EDITOR and GIT_EDITOR to scripts.',
-    '3. A comment may ask to split, combine, reorder, drop or reword commits, or to change code. Do what it asks.',
-    '4. A comment that is a question needs an answer in "summary" and no change.',
-    '5. Keep the final tree the same as before unless a comment asks for a code change.',
-    '6. Never push. Never touch other branches or remotes. Never use --no-verify. If a hook fails, fix the cause and retry.',
-    '7. If some comments cannot all be satisfied, even after you try another order, mark them "conflict", explain why in "summary", and name the other comments in "conflictsWith". Then stop. The tool throws away all your work when any comment conflicts.',
-    '8. When you finish, no rebase may be in progress, the working tree must be clean, and HEAD must be the final commit.',
     '',
     'End your answer with this report. Put exactly one JSON object between the markers.',
     PLAN_REPORT_BEGIN,
@@ -555,6 +576,7 @@ export async function runPlanInWorktree(input: {
   commitsBefore: CommitSummary[]
   openComments: Comment[]
   messageEdits: Record<string, MessageEdit>
+  additiveOnly?: boolean
   autoApplyDriver?: ApplyDriver
   autoApplyModel?: string
   env?: NodeJS.ProcessEnv
@@ -563,6 +585,7 @@ export async function runPlanInWorktree(input: {
   const commentsById = new Map(input.openComments.map((comment) => [comment.id, comment]))
   const tipBefore = await headSha(input.worktree)
   const driver = await resolveApplyDriver(input.autoApplyDriver)
+  const additiveOnly = input.additiveOnly === true
 
   await setApplying(input.repoPath, input.reviewBranch, input.baseBranch, openIds, true)
   try {
@@ -571,7 +594,8 @@ export async function runPlanInWorktree(input: {
       baseBranch: input.baseBranch,
       commits: input.commitsBefore,
       comments: input.openComments,
-      messageEdits: input.messageEdits,
+      messageEdits: additiveOnly ? {} : input.messageEdits,
+      additiveOnly,
     })
     const output = await runApplyDriver(
       driver,
@@ -608,6 +632,20 @@ export async function runPlanInWorktree(input: {
     }
 
     await assertPlanSettled(input.worktree, input.baseSha)
+    if (additiveOnly) {
+      try {
+        await execFileAsync('git', ['merge-base', '--is-ancestor', tipBefore, 'HEAD'], {
+          cwd: input.worktree,
+        })
+      } catch {
+        throw Object.assign(
+          new Error(
+            'The agent rewrote existing commits, so nothing was applied. Applying comments can only add new commits. Delete or edit the comment, then try again.',
+          ),
+          { status: 409 },
+        )
+      }
+    }
     const newTip = await headSha(input.worktree)
     const rewrote = newTip !== tipBefore
     const appliedCount = report.comments.filter((entry) => entry.status === 'applied').length
@@ -656,6 +694,17 @@ export function applyPlanReportToCommentsFile(
 ): { droppedMessageEdits: number } {
   const oldShaSet = new Set(planRun.commitsBefore.map((commit) => commit.sha))
   const summaryById = new Map(planRun.report.comments.map((entry) => [entry.id, entry.summary]))
+  const applyShaByCommentId = new Map<string, string>()
+  const trailerPattern = /Applies review comment ([0-9A-Z]+)/g
+  for (const commit of planRun.commitsAfter) {
+    if (oldShaSet.has(commit.sha)) continue
+    for (const match of commit.body.matchAll(trailerPattern)) {
+      const id = match[1]
+      if (id) {
+        applyShaByCommentId.set(id, commit.sha)
+      }
+    }
+  }
   const now = new Date().toISOString()
 
   for (const comment of file.comments) {
@@ -663,6 +712,10 @@ export function applyPlanReportToCommentsFile(
     const summary = summaryById.get(comment.id) ?? ''
     if (summary.trim() !== '') {
       comment.replies = [...(comment.replies ?? []), agentReply(summary.trim())]
+    }
+    const applySha = applyShaByCommentId.get(comment.id)
+    if (applySha) {
+      comment.applyCommitSha = applySha
     }
     comment.resolved = true
     comment.resolvedAt = now

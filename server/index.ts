@@ -526,11 +526,21 @@ app.put(
 )
 
 app.post(
+  '/api/apply-comments',
+  asyncHandler(async (req, res) => {
+    const repoPath = await resolveRepo(req)
+    await readConfigForWrite(req, repoPath)
+    const result = await applyReviewFixes(repoPath, { mode: 'comments' })
+    res.json(result)
+  }),
+)
+
+app.post(
   '/api/cleanup-commits',
   asyncHandler(async (req, res) => {
     const repoPath = await resolveRepo(req)
     await readConfigForWrite(req, repoPath)
-    const result = await applyReviewFixes(repoPath)
+    const result = await applyReviewFixes(repoPath, { mode: 'cleanup' })
     res.json(result)
   }),
 )

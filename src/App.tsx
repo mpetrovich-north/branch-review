@@ -11,7 +11,8 @@ import {
   getActiveRepoPath,
   pickRepoRoot,
   readStoredRepoPath,
-  applyReviewFixes,
+  applyOpenComments,
+  cleanupReviewCommits,
   saveConfig,
   setActiveRepoPath,
   setReviewed,
@@ -48,7 +49,8 @@ import { ApplyControls } from './ApplyControls'
 import {
   countCommentsToApply,
   hasApplyingComments,
-  hasPendingChangesToApply,
+  hasPendingCommitCleanups,
+  type ApplyButtonAction,
 } from './applyButtonState'
 import { missingAgentMessage } from './agentLabels'
 import { isInternalReviewBranch } from './internal-branches'
@@ -287,7 +289,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [savingConfig, setSavingConfig] = useState(false)
   const [applyDrivers, setApplyDrivers] = useState<DriversReport | null>(null)
-  const [applyingReviewFixes, setApplyingReviewFixes] = useState(false)
+  const [applyingAction, setApplyingAction] = useState<'apply-comments' | 'cleanup-commits' | null>(
+    null,
+  )
   const [commitsCollapsed, setCommitsCollapsedState] = useState(readStoredCommitsCollapsed)
   const [activeFilePath, setActiveFilePath] = useState<string | null>(
     () => parseViewUrl().filePath,
@@ -698,8 +702,10 @@ export default function App() {
   const ready = configIsReady(meta?.config ?? null)
   const autoApplyEnabled = meta?.config?.autoApply === true
   const commentsToApplyCount = countCommentsToApply(comments)
-  const hasChangesToApply = hasPendingChangesToApply({ comments, commits, messageEdits })
+  const hasCleanupChanges = hasPendingCommitCleanups({ commits, messageEdits })
   const anyCommentApplying = hasApplyingComments(comments)
+  const activeApplyingAction =
+    applyingAction ?? (anyCommentApplying ? 'apply-comments' : null)
   const chosenDriver: ApplyDriver =
     meta?.config?.autoApplyDriver ?? applyDrivers?.suggested ?? 'cursor'
   const chosenDriverStatus = applyDrivers?.drivers.find((status) => status.driver === chosenDriver)
@@ -1023,37 +1029,46 @@ export default function App() {
     }
   }
 
-  async function runApplyReviewFixes() {
-    if (!ready || applyingReviewFixes) {
+  async function runApplyAction(action: Exclude<ApplyButtonAction, null>) {
+    if (!ready || applyingAction !== null) {
       return
     }
-    if (commentsToApplyCount > 0 && isDriverMissing(chosenDriver)) {
+    if (action === 'apply-comments' && isDriverMissing(chosenDriver)) {
       window.alert(missingAgentMessage(chosenDriver))
       return
     }
-    const confirmed = window.confirm(
-      'This will apply all open comments, auto-squash fixup and "fix(review):" commits into their target commits, apply edited commit messages, and rewrite the review branch. If anything conflicts, nothing is applied. The old tip is saved under refs/branch-review/backup. This can take several minutes. Are you sure you want to do this?',
-    )
+    const confirmMessage =
+      action === 'apply-comments'
+        ? 'This will apply all open comments by adding new commits on top of the review branch. Existing commits, fixup commits, and commit message edits will not be rewritten yet. If any comment conflicts or cannot be applied, nothing is applied. This can take several minutes. Are you sure you want to do this?'
+        : 'This will auto-squash fixup and "fix(review):" commits into their target commits, apply edited commit messages, and rewrite the review branch. If anything conflicts, nothing is applied. The old tip is saved under refs/branch-review/backup. This can take several minutes. Are you sure you want to do this?'
+    const confirmed = window.confirm(confirmMessage)
     if (!confirmed) {
       return
     }
-    setApplyingReviewFixes(true)
+    setApplyingAction(action)
     setError(null)
 
     let messageEditsDropped = 0
     try {
-      const result = await applyReviewFixes()
+      const result =
+        action === 'apply-comments'
+          ? await applyOpenComments()
+          : await cleanupReviewCommits()
       messageEditsDropped = result.messageEditsDropped
     } catch (e) {
-      const message = e instanceof Error ? e.message : 'Failed to apply review fixes'
-      // The agent may have added fix commits or marked comments as failed before the error.
+      const fallback =
+        action === 'apply-comments'
+          ? 'Failed to apply comments'
+          : 'Failed to clean up commits'
+      const message = e instanceof Error ? e.message : fallback
+      // The agent may have recorded conflict replies or errors on comments before failing.
       await loadReviewData().catch(() => {})
       setError(message)
-      setApplyingReviewFixes(false)
+      setApplyingAction(null)
       return
     }
 
-    // Apply already rewrote the branch. Refresh config tips, then reload. A reload
+    // Apply already updated the branch. Refresh config tips, then reload. A reload
     // failure must not look like the apply itself failed.
     try {
       const reviewBranch = reviewDraft.trim()
@@ -1079,9 +1094,11 @@ export default function App() {
       }
     } catch (e) {
       const detail = e instanceof Error ? e.message : 'Unknown error'
-      setError(`Review fixes applied, but the view failed to refresh: ${detail}`)
+      const prefix =
+        action === 'apply-comments' ? 'Comments applied' : 'Commits cleaned up'
+      setError(`${prefix}, but the view failed to refresh: ${detail}`)
     } finally {
-      setApplyingReviewFixes(false)
+      setApplyingAction(null)
     }
   }
 
@@ -1189,14 +1206,16 @@ export default function App() {
         </div>
         <ApplyControls
           autoApply={autoApplyEnabled}
-          hasChanges={hasChangesToApply}
-          applying={applyingReviewFixes || anyCommentApplying}
+          openCommentCount={commentsToApplyCount}
+          hasCleanupChanges={hasCleanupChanges}
+          applying={activeApplyingAction !== null}
+          applyingAction={activeApplyingAction}
           disabled={!ready}
           scopeKey={`${repoPath}:${reviewDraft}`}
           driver={chosenDriver}
           driverDisabled={savingConfig}
           model={meta?.config?.autoApplyModel ?? ''}
-          onApply={() => void runApplyReviewFixes()}
+          onApply={(action) => void runApplyAction(action)}
           onToggleAutoApply={(checked) => void toggleAutoApply(checked)}
           onChangeDriver={(driver) => void changeApplyDriver(driver)}
           onChangeModel={(nextModel) => void changeApplyModel(nextModel)}

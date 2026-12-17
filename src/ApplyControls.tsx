@@ -1,7 +1,12 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { shortAgentLabel } from './agentLabels'
-import { buildApplyButtonState, getApplyingLabel } from './applyButtonState'
+import {
+  APPLY_LOADING_PHRASES,
+  buildApplyButtonState,
+  getApplyingLabel,
+  type ApplyButtonAction,
+} from './applyButtonState'
 import { CheckIcon, SlidersIcon } from './icons'
 import type { ApplyDriver } from './types'
 
@@ -12,15 +17,20 @@ const PHRASE_ROTATE_INTERVAL_MS = 3000
 const APPLY_DRIVERS = ['cursor', 'claude'] as const
 
 const AUTO_APPLY_TOOLTIP =
-  'When this is on, a new comment is sent to the agent by itself after a short delay. The agent then changes your code to fix it. When this is off, a comment is sent only when you send it or click "Apply changes and fixes".'
+  'When this is on, a new comment is sent to the agent by itself after a short delay. The agent then changes your code to fix it. When this is off, a comment is sent only when you send it or click "Apply comments".'
 
-const APPLY_BUTTON_TITLE =
-  'Apply open comments, auto-squash fixup and "fix(review):" commits into their target commits, apply edited commit messages, and rewrite the review branch.'
+const APPLY_COMMENTS_TITLE =
+  'Apply open comments by adding new commits on top of the review branch without rewriting history or applying commit message edits.'
+
+const CLEANUP_COMMITS_TITLE =
+  'Auto-squash fixup and "fix(review):" commits into their target commits, apply edited commit messages, and rewrite the review branch.'
 
 export function ApplyControls({
   autoApply,
-  hasChanges,
+  openCommentCount,
+  hasCleanupChanges,
   applying,
+  applyingAction,
   disabled,
   scopeKey,
   driver,
@@ -32,14 +42,16 @@ export function ApplyControls({
   onChangeModel,
 }: {
   autoApply: boolean
-  hasChanges: boolean
+  openCommentCount: number
+  hasCleanupChanges: boolean
   applying: boolean
+  applyingAction: 'apply-comments' | 'cleanup-commits' | null
   disabled: boolean
   scopeKey: string
   driver: ApplyDriver
   driverDisabled: boolean
   model: string
-  onApply: () => void
+  onApply: (action: Exclude<ApplyButtonAction, null>) => void
   onToggleAutoApply: (checked: boolean) => void
   onChangeDriver: (driver: ApplyDriver) => void
   onChangeModel: (model: string) => void
@@ -55,6 +67,7 @@ export function ApplyControls({
   const agentLabelId = useId()
   const modelInputId = useId()
   const open = position !== null
+  const hasChanges = openCommentCount > 0 || hasCleanupChanges
 
   if (prevScopeKey !== scopeKey) {
     setPrevScopeKey(scopeKey)
@@ -75,8 +88,21 @@ export function ApplyControls({
     setAllApplied(false)
   }
 
-  const state = buildApplyButtonState({ hasChanges, applying, allApplied })
-  const buttonLabel = state.tone === 'busy' ? getApplyingLabel(loadingTick) : state.label
+  const state = buildApplyButtonState({
+    openCommentCount,
+    hasCleanupChanges,
+    applying,
+    applyingAction,
+    allApplied,
+  })
+  const buttonLabel =
+    state.tone === 'busy'
+      ? getApplyingLabel(loadingTick, APPLY_LOADING_PHRASES, state.label)
+      : state.label
+  const buttonTitle =
+    state.action === 'cleanup-commits' || applyingAction === 'cleanup-commits'
+      ? CLEANUP_COMMITS_TITLE
+      : APPLY_COMMENTS_TITLE
 
   useEffect(() => {
     if (!applying) {
@@ -211,10 +237,14 @@ export function ApplyControls({
         type="button"
         className="apply-button"
         data-tone={state.tone}
-        title={APPLY_BUTTON_TITLE}
+        title={buttonTitle}
         aria-busy={state.tone === 'busy' || undefined}
         disabled={disabled || state.disabled}
-        onClick={onApply}
+        onClick={() => {
+          if (state.action) {
+            onApply(state.action)
+          }
+        }}
       >
         {state.tone === 'done' ? <CheckIcon className="apply-button-check" /> : null}
         {buttonLabel}

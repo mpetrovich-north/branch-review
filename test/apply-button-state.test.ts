@@ -7,47 +7,166 @@ import {
   getApplyingLabel,
   hasApplyingComments,
   hasPendingChangesToApply,
+  hasPendingCommitCleanups,
   isFixupCommit,
 } from '../src/applyButtonState.js'
 import type { Comment, CommitSummary, MessageEdit } from '../src/types.js'
 
 describe('buildApplyButtonState', () => {
-  it('when there are no changes to apply then the button is disabled and says No changes to apply', () => {
-    const state = buildApplyButtonState({ hasChanges: false, applying: false })
+  it('when there are no comments or cleanup changes then the button is disabled and says No changes to apply', () => {
+    const state = buildApplyButtonState({
+      openCommentCount: 0,
+      hasCleanupChanges: false,
+      applying: false,
+    })
 
-    assert.deepEqual(state, { label: 'No changes to apply', disabled: true, tone: 'idle' })
+    assert.deepEqual(state, {
+      label: 'No changes to apply',
+      disabled: true,
+      tone: 'idle',
+      action: null,
+    })
   })
 
-  it('when there are changes to apply then the button is enabled and says Apply changes and fixes', () => {
-    const state = buildApplyButtonState({ hasChanges: true, applying: false })
+  it('when there is 1 open comment then the button says Apply 1 comment', () => {
+    const state = buildApplyButtonState({
+      openCommentCount: 1,
+      hasCleanupChanges: false,
+      applying: false,
+    })
 
-    assert.deepEqual(state, { label: 'Apply changes and fixes', disabled: false, tone: 'ready' })
+    assert.deepEqual(state, {
+      label: 'Apply 1 comment',
+      disabled: false,
+      tone: 'ready',
+      action: 'apply-comments',
+    })
   })
 
-  it('when an apply is running then the button is disabled and says Applying…', () => {
-    const state = buildApplyButtonState({ hasChanges: true, applying: true })
+  it('when there are multiple open comments and cleanup changes then the button prioritizes Apply n comments', () => {
+    const state = buildApplyButtonState({
+      openCommentCount: 3,
+      hasCleanupChanges: true,
+      applying: false,
+    })
 
-    assert.deepEqual(state, { label: 'Applying…', disabled: true, tone: 'busy' })
+    assert.deepEqual(state, {
+      label: 'Apply 3 comments',
+      disabled: false,
+      tone: 'ready',
+      action: 'apply-comments',
+    })
+  })
+
+  it('when there are 0 open comments and cleanup changes exist then the button says Clean up commits', () => {
+    const state = buildApplyButtonState({
+      openCommentCount: 0,
+      hasCleanupChanges: true,
+      applying: false,
+    })
+
+    assert.deepEqual(state, {
+      label: 'Clean up commits',
+      disabled: false,
+      tone: 'ready',
+      action: 'cleanup-commits',
+    })
+  })
+
+  it('when applying comments is running then the button is disabled and says Applying…', () => {
+    const state = buildApplyButtonState({
+      openCommentCount: 2,
+      hasCleanupChanges: false,
+      applying: true,
+      applyingAction: 'apply-comments',
+    })
+
+    assert.deepEqual(state, {
+      label: 'Applying…',
+      disabled: true,
+      tone: 'busy',
+      action: null,
+    })
+  })
+
+  it('when cleaning up commits is running then the button is disabled and says Cleaning up…', () => {
+    const state = buildApplyButtonState({
+      openCommentCount: 0,
+      hasCleanupChanges: true,
+      applying: true,
+      applyingAction: 'cleanup-commits',
+    })
+
+    assert.deepEqual(state, {
+      label: 'Cleaning up…',
+      disabled: true,
+      tone: 'busy',
+      action: null,
+    })
   })
 
   it('when all changes were applied and none remain then the button is disabled and says All changes applied', () => {
     const state = buildApplyButtonState({
-      hasChanges: false,
+      openCommentCount: 0,
+      hasCleanupChanges: false,
       applying: false,
       allApplied: true,
     })
 
-    assert.deepEqual(state, { label: 'All changes applied', disabled: true, tone: 'done' })
+    assert.deepEqual(state, {
+      label: 'All changes applied',
+      disabled: true,
+      tone: 'done',
+      action: null,
+    })
   })
 
-  it('when allApplied is true but a new change exists then the button returns to ready', () => {
+  it('when allApplied is true but cleanup changes exist then the button returns to Clean up commits', () => {
     const state = buildApplyButtonState({
-      hasChanges: true,
+      openCommentCount: 0,
+      hasCleanupChanges: true,
       applying: false,
       allApplied: true,
     })
 
-    assert.deepEqual(state, { label: 'Apply changes and fixes', disabled: false, tone: 'ready' })
+    assert.deepEqual(state, {
+      label: 'Clean up commits',
+      disabled: false,
+      tone: 'ready',
+      action: 'cleanup-commits',
+    })
+  })
+})
+
+describe('hasPendingCommitCleanups', () => {
+  it('when there are only normal commits and no message edits then returns false', () => {
+    const commits = [buildCommit({ sha: 'aaa', subject: 'feat: add widget' })]
+
+    const result = hasPendingCommitCleanups({ commits, messageEdits: {} })
+
+    assert.equal(result, false)
+  })
+
+  it('when there is a git fixup commit then returns true', () => {
+    const commits = [
+      buildCommit({ sha: 'aaa', subject: 'feat: add widget' }),
+      buildCommit({ sha: 'bbb', subject: 'fixup! feat: add widget' }),
+    ]
+
+    const result = hasPendingCommitCleanups({ commits, messageEdits: {} })
+
+    assert.equal(result, true)
+  })
+
+  it('when there is a commit message edit then returns true', () => {
+    const commits = [buildCommit({ sha: 'aaa', subject: 'feat: add widget' })]
+    const messageEdits: Record<string, MessageEdit> = {
+      aaa: { subject: 'feat: add widget v2' },
+    }
+
+    const result = hasPendingCommitCleanups({ commits, messageEdits })
+
+    assert.equal(result, true)
   })
 })
 
@@ -161,6 +280,12 @@ describe('getApplyingLabel', () => {
     const label = getApplyingLabel(3, phrases)
 
     assert.equal(label, 'Reticulating splines…')
+  })
+
+  it('when tick is zero with Cleaning up… initial label then returns Cleaning up…', () => {
+    const label = getApplyingLabel(0, APPLY_LOADING_PHRASES, 'Cleaning up…')
+
+    assert.equal(label, 'Cleaning up…')
   })
 
   it('when phrases is empty then returns Applying…', () => {

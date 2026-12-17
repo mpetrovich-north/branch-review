@@ -1014,9 +1014,18 @@ export type ApplyReviewFixesResult = {
 
 export type CleanupCommitsResult = ApplyReviewFixesResult
 
+export type ApplyReviewFixesMode = 'comments' | 'cleanup'
+
 export type ApplyReviewFixesOptions = {
   /** Environment for the agent process. Tests pass a fake agent command here. */
   env?: NodeJS.ProcessEnv
+  /**
+   * Explicit stage to run:
+   * - `'comments'`: apply open comments only by adding new commits (never folds fixups or applies message edits).
+   * - `'cleanup'`: fold fixup/`fix(review):` commits and apply commit message edits (requires 0 open comments).
+   * When omitted, runs `'comments'` if open comments exist, otherwise `'cleanup'`.
+   */
+  mode?: ApplyReviewFixesMode
 }
 
 type FoldPassResult = {
@@ -1031,11 +1040,12 @@ type FoldPassResult = {
 }
 
 /**
- * The only operation that may rewrite history. It runs in a scratch worktree and
+ * Staged apply and cleanup for the review branch. Runs in a scratch worktree and
  * publishes the review branch only when every step succeeds with no conflicts:
- * - Decides whether fix-up commits fold before or after open comments.
- * - Auto-squashes `fixup!` commits and folds `fix(review):` commits.
- * - Applies open comments in one agent run and writes edited commit messages.
+ * - Stage 1 (when open comments exist): applies open comments ONLY by adding new
+ *   commits on top of HEAD; never folds fixup commits or applies message edits.
+ * - Stage 2 (when 0 open comments remain): auto-squashes `fixup!` commits, folds
+ *   `fix(review):` commits, and applies edited commit messages.
  */
 export async function applyReviewFixes(
   repoPath: string,
@@ -1072,7 +1082,32 @@ async function applyReviewFixesLocked(
   const initialMessageEdits = commentsFileInitial.messageEdits ?? {}
   const initialEditShas = messageEditShasOnBranch(commitsInitial, initialMessageEdits)
 
-  if (
+  const requestedMode = options.mode
+  if (requestedMode === 'cleanup') {
+    if (openComments.length > 0) {
+      throw Object.assign(
+        new Error(
+          'Cannot clean up commits while open comments remain. Apply or delete open comments first.',
+        ),
+        { status: 400 },
+      )
+    }
+    if (fixCommitsInitial.length === 0 && initialEditShas.length === 0) {
+      throw Object.assign(
+        new Error(
+          'Nothing to clean up. There are no fixup commits and no commit message edits.',
+        ),
+        { status: 400 },
+      )
+    }
+  } else if (requestedMode === 'comments') {
+    if (openComments.length === 0) {
+      throw Object.assign(
+        new Error('Nothing to apply. There are no open comments.'),
+        { status: 400 },
+      )
+    }
+  } else if (
     openComments.length === 0 &&
     fixCommitsInitial.length === 0 &&
     initialEditShas.length === 0
@@ -1085,13 +1120,29 @@ async function applyReviewFixesLocked(
     )
   }
 
+  const runCommentsStage =
+    requestedMode === 'comments' || (requestedMode === undefined && openComments.length > 0)
   const worktree = await ensurePlanWorktree(root, reviewBranch)
 
-  let preFold: FoldPassResult | null = null
   let planRun: WorktreePlanRun | null = null
   let postFold: FoldPassResult | null = null
 
-  if (openComments.length === 0) {
+  if (runCommentsStage) {
+    planRun = await runPlanInWorktree({
+      repoPath,
+      worktree,
+      reviewBranch,
+      baseBranch,
+      baseSha,
+      commitsBefore: commitsInitial,
+      openComments,
+      messageEdits: {},
+      additiveOnly: true,
+      autoApplyDriver: config.autoApplyDriver,
+      autoApplyModel: config.autoApplyModel,
+      env: options.env,
+    })
+  } else {
     postFold = await runFoldAndRewordInWorktree({
       root,
       worktree,
@@ -1102,76 +1153,6 @@ async function applyReviewFixesLocked(
       comments: commentsFileInitial.comments,
       messageEdits: initialMessageEdits,
     })
-  } else {
-    let order: ApplyOrder = 'comments-first'
-    if (fixCommitsInitial.length > 0) {
-      const fixTargetBySha = resolveReviewFixTargets(
-        commitsInitial,
-        fixCommitsInitial,
-        commentsFileInitial.comments,
-      )
-      const fixPathsBySha = await collectFixPathsBySha(worktree, fixCommitsInitial)
-      order = decideApplyOrder({
-        commits: commitsInitial,
-        fixCommits: fixCommitsInitial,
-        fixTargetBySha,
-        fixPathsBySha,
-        openComments,
-      })
-    }
-
-    const workingFile = structuredClone(commentsFileInitial)
-    let commitsForAgent = commitsInitial
-
-    if (order === 'fixups-first' && fixCommitsInitial.length > 0) {
-      preFold = await runFoldAndRewordInWorktree({
-        root,
-        worktree,
-        baseBranch,
-        baseSha,
-        commits: commitsInitial,
-        fixCommits: fixCommitsInitial,
-        comments: workingFile.comments,
-        messageEdits: {},
-      })
-      applyFoldPassToCommentsFile(workingFile, preFold)
-      await reanchorCommentsInFile(worktree, preFold.affectedTargetsAfterRemap, workingFile)
-      commitsForAgent = preFold.commitsAfter
-    }
-
-    const openForAgent = openCommentsToApply(workingFile.comments)
-    planRun = await runPlanInWorktree({
-      repoPath,
-      worktree,
-      reviewBranch,
-      baseBranch,
-      baseSha,
-      commitsBefore: commitsForAgent,
-      openComments: openForAgent,
-      messageEdits: workingFile.messageEdits ?? {},
-      autoApplyDriver: config.autoApplyDriver,
-      autoApplyModel: config.autoApplyModel,
-      env: options.env,
-    })
-    applyPlanReportToCommentsFile(workingFile, planRun)
-
-    const commitsAfterAgent = planRun.commitsAfter
-    const remainingFixCommits = commitsAfterAgent.filter(isFoldableFixCommit)
-    const remainingEdits = workingFile.messageEdits ?? {}
-    const remainingEditShas = messageEditShasOnBranch(commitsAfterAgent, remainingEdits)
-
-    if (remainingFixCommits.length > 0 || remainingEditShas.length > 0) {
-      postFold = await runFoldAndRewordInWorktree({
-        root,
-        worktree,
-        baseBranch,
-        baseSha,
-        commits: commitsAfterAgent,
-        fixCommits: remainingFixCommits,
-        comments: workingFile.comments,
-        messageEdits: remainingEdits,
-      })
-    }
   }
 
   const finalTip = (await gitStdout(worktree, ['rev-parse', 'HEAD'])).trim()
@@ -1182,9 +1163,6 @@ async function applyReviewFixesLocked(
 
   let droppedMessageEdits = 0
   await mutateComments(repoPath, reviewBranch, baseBranch, (file) => {
-    if (preFold) {
-      applyFoldPassToCommentsFile(file, preFold)
-    }
     if (planRun) {
       const planApplied = applyPlanReportToCommentsFile(file, planRun)
       droppedMessageEdits = planApplied.droppedMessageEdits
@@ -1194,7 +1172,7 @@ async function applyReviewFixesLocked(
     }
   })
 
-  const changedCommitShas = collectChangedCommitShas(preFold, planRun, postFold)
+  const changedCommitShas = collectChangedCommitShas(null, planRun, postFold)
   if (changedCommitShas.size > 0) {
     const current = await readComments(repoPath, reviewBranch, baseBranch)
     const patches = await reanchorLineCommentsOnCommits(root, changedCommitShas, current.comments)
@@ -1207,14 +1185,14 @@ async function applyReviewFixesLocked(
 
   await stampReviewTips(repoPath, config)
 
-  const folded = (preFold?.foldedCount ?? 0) + (postFold?.foldedCount ?? 0)
-  const messagesApplied = (preFold?.messagesApplied ?? 0) + (postFold?.messagesApplied ?? 0)
+  const folded = postFold?.foldedCount ?? 0
+  const messagesApplied = postFold?.messagesApplied ?? 0
   const result: ApplyReviewFixesResult = {
     folded,
     messagesApplied,
     commentsApplied: planRun?.applied ?? 0,
     commentsAnswered: planRun?.answered ?? 0,
-    historyRewritten: planRun?.rewrote ?? false,
+    historyRewritten: false,
     backupRef,
     messageEditsDropped: droppedMessageEdits,
     headSha: finalTip,
@@ -1231,18 +1209,6 @@ function messageEditShasOnBranch(
     (sha) => branchShas.has(sha) && commitHasMessageEdit(messageEdits, sha),
   )
   return shas
-}
-
-async function collectFixPathsBySha(
-  cwd: string,
-  fixCommits: CommitSummary[],
-): Promise<Map<string, string[]>> {
-  const map = new Map<string, string[]>()
-  for (const fix of fixCommits) {
-    const paths = await listPathsChangedInCommit(cwd, fix.sha)
-    map.set(fix.sha, paths)
-  }
-  return map
 }
 
 async function runFoldAndRewordInWorktree(input: {
@@ -1361,20 +1327,6 @@ function applyFoldPassToCommentsFile(file: CommentsFile, pass: FoldPassResult): 
   pruneResolvedCommentsAfterHistoryRewrite(file, rewritten)
   if (pass.rewordedShasAfterRemap.length > 0) {
     clearMessageEdits(file, pass.rewordedShasAfterRemap)
-  }
-}
-
-async function reanchorCommentsInFile(
-  cwd: string,
-  affectedShas: Set<string>,
-  file: CommentsFile,
-): Promise<void> {
-  if (affectedShas.size === 0) {
-    return
-  }
-  const patches = await reanchorLineCommentsOnCommits(cwd, affectedShas, file.comments)
-  if (patches.size > 0) {
-    file.comments = file.comments.map((comment) => patches.get(comment.id) ?? comment)
   }
 }
 

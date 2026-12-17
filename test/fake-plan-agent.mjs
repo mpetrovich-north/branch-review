@@ -88,6 +88,16 @@ if (scenario === 'split') {
       { old: secondSha, new: [newSecond] },
     ],
   })
+} else if (scenario === 'add-fix-commit') {
+  const current = readFileSync('calc.js', 'utf8')
+  writeFileSync('calc.js', `${current}// comment-applied\n`, 'utf8')
+  git('add', 'calc.js')
+  const firstId = ids[0] ?? 'UNKNOWN'
+  git('commit', '--quiet', '-m', `fix(review): Apply comment\n\nApplies review comment ${firstId}.`)
+  report({
+    comments: allComments('applied', 'Added fix commit on top of HEAD.'),
+    commits: [],
+  })
 } else if (scenario === 'dirty') {
   writeFileSync('calc.js', 'changed and not committed\n')
   report({ comments: allComments('applied', 'Edited.'), commits: [] })

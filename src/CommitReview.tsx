@@ -1289,7 +1289,7 @@ function EditableComment({
                         disabled
                       >
                         <AgentIcon />
-                        Applying...
+                        Applying…
                       </button>
                     ) : applyingActive ? (
                       <span className="comment-icon-slot" aria-hidden="true" />
@@ -1327,7 +1327,7 @@ function EditableComment({
                         onClick={() => void onDispatch(comment.id, !dispatched)}
                       >
                         <AgentIcon />
-                        {showDispatchSpinner ? 'Applying...' : 'Apply'}
+                        {showDispatchSpinner ? 'Applying…' : 'Apply'}
                       </button>
                     )}
                     <button

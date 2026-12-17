@@ -24,28 +24,28 @@ describe('formatCommentHeaderContext', () => {
     assert.equal(label, 'Comment on file')
   })
 
-  it('when comment is on a single line without startLine then returns Comment for line X', () => {
+  it('when comment is on a single line without startLine then returns Comment on line X', () => {
     const comment = buildLineComment('sha1', 'c3', 'src/App.tsx', 42)
 
     const label = formatCommentHeaderContext(comment)
 
-    assert.equal(label, 'Comment for line 42')
+    assert.equal(label, 'Comment on line 42')
   })
 
-  it('when comment has startLine equal to line then returns Comment for line X', () => {
+  it('when comment has startLine equal to line then returns Comment on line X', () => {
     const comment = buildLineComment('sha1', 'c4', 'src/App.tsx', 42, 42)
 
     const label = formatCommentHeaderContext(comment)
 
-    assert.equal(label, 'Comment for line 42')
+    assert.equal(label, 'Comment on line 42')
   })
 
-  it('when comment spans a range of lines then returns Comment for lines X-Y', () => {
+  it('when comment spans a range of lines then returns Comment on lines X-Y', () => {
     const comment = buildLineComment('sha1', 'c5', 'src/App.tsx', 50, 42)
 
     const label = formatCommentHeaderContext(comment)
 
-    assert.equal(label, 'Comment for lines 42-50')
+    assert.equal(label, 'Comment on lines 42-50')
   })
 })
 

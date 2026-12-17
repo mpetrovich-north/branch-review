@@ -346,11 +346,17 @@ export type ApplyReviewFixesResult = {
   headSha: string
 }
 
-export function applyReviewFixes() {
-  return request<ApplyReviewFixesResult>('/api/apply-review-fixes', { method: 'POST' })
+export function applyOpenComments() {
+  const response = request<ApplyReviewFixesResult>('/api/apply-comments', { method: 'POST' })
+  return response
 }
 
-/** @deprecated Prefer applyReviewFixes */
 export function cleanupReviewCommits() {
-  return request<ApplyReviewFixesResult>('/api/cleanup-commits', { method: 'POST' })
+  const response = request<ApplyReviewFixesResult>('/api/cleanup-commits', { method: 'POST' })
+  return response
+}
+
+export function applyReviewFixes() {
+  const response = request<ApplyReviewFixesResult>('/api/apply-review-fixes', { method: 'POST' })
+  return response
 }

@@ -8,9 +8,9 @@ export function formatCommentHeaderContext(comment: Comment): string {
     return 'Comment on file'
   }
   if (comment.startLine === undefined || comment.startLine === comment.line) {
-    return `Comment for line ${comment.line}`
+    return `Comment on line ${comment.line}`
   }
-  return `Comment for lines ${comment.startLine}-${comment.line}`
+  return `Comment on lines ${comment.startLine}-${comment.line}`
 }
 
 export function isCommentResolved(comment: Comment): boolean {

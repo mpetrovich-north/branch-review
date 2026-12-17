@@ -2753,11 +2753,6 @@ pre,
   flex-shrink: 0;
 }
 
-.comment-dispatch-btn.is-waiting .comment-apply-spinner,
-.comment-dispatch-btn.is-waiting svg {
-  animation: branch-review-spin 0.9s linear infinite;
-}
-
 .comment-reply-header.is-applying {
   gap: 0.35rem;
 }
