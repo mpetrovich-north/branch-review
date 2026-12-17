@@ -250,7 +250,9 @@ pre,
   font-weight: 500;
   letter-spacing: 0.045em;
   text-transform: uppercase;
-  line-height: 1.2;
+  line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   min-height: 1.85rem;
   display: inline-flex;
   align-items: center;
@@ -294,6 +296,8 @@ pre,
   font-size: 0.78rem;
   letter-spacing: 0;
   text-transform: none;
+  line-height: 1.2;
+  text-box-trim: none;
 }
 
 .btn.link:hover:not(:disabled) {
@@ -1242,6 +1246,8 @@ pre,
   letter-spacing: 0.045em;
   text-transform: uppercase;
   line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   transition:
     border-color 120ms ease,
     background-color 120ms ease,
@@ -1399,9 +1405,9 @@ pre,
   min-width: 0;
 }
 
-/* Three lines hard-clipped (no ellipsis); fade the last line when more remains. */
+/* Three full lines plus a faded fourth-line peek when more than three lines exist. */
 .commit-body-clip.is-clamped {
-  max-height: calc(0.8rem * 1.4 * 3);
+  max-height: calc(0.84rem * 1.45 * 3.55);
   overflow: hidden;
 }
 
@@ -1411,7 +1417,7 @@ pre,
   left: 0;
   right: 0;
   bottom: 0;
-  height: calc(0.84rem * 1.45);
+  height: calc(0.84rem * 1.45 * 0.55);
   background: linear-gradient(
     to bottom,
     color-mix(in srgb, var(--bg) 0%, transparent),
@@ -1594,7 +1600,7 @@ pre,
 }
 
 .segmented-control button {
-  padding: 0.2rem 0.55rem;
+  padding: 0.34rem 0.55rem;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
@@ -1604,6 +1610,8 @@ pre,
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   line-height: 1.25;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -2753,7 +2761,9 @@ pre,
   font-weight: 500;
   letter-spacing: 0.045em;
   text-transform: uppercase;
-  line-height: 1.2;
+  line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -282,7 +282,6 @@ function cancelPendingCommentScroll() {
 }
 
 function CommitBodyDisplay({ body }: { body: string }) {
-  const clipRef = useRef<HTMLDivElement>(null)
   const preRef = useRef<HTMLPreElement>(null)
   const [expanded, setExpanded] = useState(false)
   const [needsToggle, setNeedsToggle] = useState(false)
@@ -294,19 +293,22 @@ function CommitBodyDisplay({ body }: { body: string }) {
 
   useLayoutEffect(() => {
     if (expanded) return
-    const clip = clipRef.current
     const pre = preRef.current
-    if (!clip || !pre) return
-    setNeedsToggle(pre.scrollHeight > clip.clientHeight + 1)
+    if (!pre) return
+    const computedStyle = window.getComputedStyle(pre)
+    const lineHeight = Number.parseFloat(computedStyle.lineHeight)
+    const threeLineHeight = Number.isFinite(lineHeight) ? lineHeight * 3 : 0
+    if (threeLineHeight <= 0) {
+      setNeedsToggle(false)
+      return
+    }
+    setNeedsToggle(pre.scrollHeight > threeLineHeight + 1.5)
   }, [body, expanded])
 
   return (
     <div className="commit-body-wrap">
       <div
-        ref={clipRef}
-        className={`commit-body-clip${expanded ? '' : ' is-clamped'}${
-          !expanded && needsToggle ? ' is-faded' : ''
-        }`}
+        className={`commit-body-clip${!expanded && needsToggle ? ' is-clamped is-faded' : ''}`}
       >
         <pre ref={preRef} className="commit-body">
           {body}
