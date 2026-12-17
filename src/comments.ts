@@ -1,5 +1,18 @@
 import type { Comment, MessageEdit } from './types.js'
 
+export function formatCommentHeaderContext(comment: Comment): string {
+  if (comment.kind === 'commit') {
+    return 'Comment on commit'
+  }
+  if (comment.kind === 'file') {
+    return 'Comment on file'
+  }
+  if (comment.startLine === undefined || comment.startLine === comment.line) {
+    return `Comment for line ${comment.line}`
+  }
+  return `Comment for lines ${comment.startLine}-${comment.line}`
+}
+
 export function isCommentResolved(comment: Comment): boolean {
   return comment.resolved === true
 }

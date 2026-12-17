@@ -1,7 +1,53 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { countOpenCommentsBySha, hasMessageEdit } from '../src/comments.js'
-import type { Comment, MessageEdit } from '../src/types.js'
+import {
+  countOpenCommentsBySha,
+  formatCommentHeaderContext,
+  hasMessageEdit,
+} from '../src/comments.js'
+import type { Comment, FileComment, LineComment, MessageEdit } from '../src/types.js'
+
+describe('formatCommentHeaderContext', () => {
+  it('when comment is on a commit then returns Comment on commit', () => {
+    const comment = buildCommitComment('sha1', 'c1')
+
+    const label = formatCommentHeaderContext(comment)
+
+    assert.equal(label, 'Comment on commit')
+  })
+
+  it('when comment is on a file then returns Comment on file', () => {
+    const comment = buildFileComment('sha1', 'c2', 'src/App.tsx')
+
+    const label = formatCommentHeaderContext(comment)
+
+    assert.equal(label, 'Comment on file')
+  })
+
+  it('when comment is on a single line without startLine then returns Comment for line X', () => {
+    const comment = buildLineComment('sha1', 'c3', 'src/App.tsx', 42)
+
+    const label = formatCommentHeaderContext(comment)
+
+    assert.equal(label, 'Comment for line 42')
+  })
+
+  it('when comment has startLine equal to line then returns Comment for line X', () => {
+    const comment = buildLineComment('sha1', 'c4', 'src/App.tsx', 42, 42)
+
+    const label = formatCommentHeaderContext(comment)
+
+    assert.equal(label, 'Comment for line 42')
+  })
+
+  it('when comment spans a range of lines then returns Comment for lines X-Y', () => {
+    const comment = buildLineComment('sha1', 'c5', 'src/App.tsx', 50, 42)
+
+    const label = formatCommentHeaderContext(comment)
+
+    assert.equal(label, 'Comment for lines 42-50')
+  })
+})
 
 describe('countOpenCommentsBySha', () => {
   it('when a commit has only a subject edit then counts it as one', () => {
@@ -73,5 +119,36 @@ function buildCommitComment(commitSha: string, id: string, resolved = false): Co
     body: 'Please clarify.',
     createdAt: '2026-01-01T00:00:00.000Z',
     resolved,
+  }
+}
+
+function buildFileComment(commitSha: string, id: string, path: string): FileComment {
+  return {
+    id,
+    kind: 'file',
+    commitSha,
+    path,
+    body: 'Check this file.',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  }
+}
+
+function buildLineComment(
+  commitSha: string,
+  id: string,
+  path: string,
+  line: number,
+  startLine?: number,
+): LineComment {
+  return {
+    id,
+    kind: 'line',
+    commitSha,
+    path,
+    line,
+    startLine,
+    lineType: 'added',
+    body: 'Check this line.',
+    createdAt: '2026-01-01T00:00:00.000Z',
   }
 }

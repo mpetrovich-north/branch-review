@@ -50,6 +50,7 @@ import {
   msUntilAutoDispatch,
 } from './commentApply'
 import { commentThreadReplies } from './commentThread'
+import { formatCommentHeaderContext } from './comments'
 import { buildViewUrl, parseViewUrl } from './viewUrl'
 import {
   buildFileTree,
@@ -1045,6 +1046,8 @@ function EditableComment({
     .filter(Boolean)
     .join(' ')
 
+  const headerContext = formatCommentHeaderContext(comment)
+
   return (
     <div
       id={commentDomId(comment.id)}
@@ -1067,11 +1070,7 @@ function EditableComment({
             >
               {expanded ? <CollapseAllIcon /> : <ExpandAllIcon />}
             </button>
-            {resolved ? (
-              <span className="comment-header-label">Resolved</span>
-            ) : (
-              <span className="comment-header-label">You</span>
-            )}
+            <span className="comment-header-label">{headerContext}</span>
           </div>
         </div>
         {!expanded ? (
