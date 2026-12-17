@@ -37,3 +37,12 @@ export function countOpenCommentsBySha(
   }
   return counts
 }
+
+export function countResolvedCommentsBySha(comments: Comment[]): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const comment of comments) {
+    if (!isCommentResolved(comment)) continue
+    counts.set(comment.commitSha, (counts.get(comment.commitSha) ?? 0) + 1)
+  }
+  return counts
+}

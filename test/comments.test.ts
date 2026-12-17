@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   countOpenCommentsBySha,
+  countResolvedCommentsBySha,
   formatCommentHeaderContext,
   hasMessageEdit,
 } from '../src/comments.js'
@@ -92,6 +93,41 @@ describe('countOpenCommentsBySha', () => {
     const counts = countOpenCommentsBySha([], messageEdits)
 
     assert.equal(counts.get('sha1'), undefined)
+  })
+})
+
+describe('countResolvedCommentsBySha', () => {
+  it('when a commit has open and resolved comments then counts only resolved comments', () => {
+    const comments: Comment[] = [
+      buildCommitComment('sha1', 'c1', false),
+      buildCommitComment('sha1', 'c2', true),
+      buildCommitComment('sha1', 'c3', true),
+    ]
+
+    const counts = countResolvedCommentsBySha(comments)
+
+    assert.equal(counts.get('sha1'), 2)
+  })
+
+  it('when a commit has only open comments then omits it from the map', () => {
+    const comments: Comment[] = [buildCommitComment('sha1', 'c1', false)]
+
+    const counts = countResolvedCommentsBySha(comments)
+
+    assert.equal(counts.get('sha1'), undefined)
+  })
+
+  it('when resolved comments span multiple commits then counts each commit separately', () => {
+    const comments: Comment[] = [
+      buildCommitComment('sha1', 'c1', true),
+      buildCommitComment('sha2', 'c2', true),
+      buildCommitComment('sha2', 'c3', true),
+    ]
+
+    const counts = countResolvedCommentsBySha(comments)
+
+    assert.equal(counts.get('sha1'), 1)
+    assert.equal(counts.get('sha2'), 2)
   })
 })
 

@@ -17,7 +17,11 @@ import {
   setActiveRepoPath,
   setReviewed,
 } from './api'
-import { countOpenCommentsBySha, hasMessageEdit } from './comments'
+import {
+  countOpenCommentsBySha,
+  countResolvedCommentsBySha,
+  hasMessageEdit,
+} from './comments'
 import { CommentCount } from './CommentCount'
 import { CommitReview } from './CommitReview'
 import { BranchNameCopy, CommitShaCopy } from './CommitShaCopy'
@@ -662,6 +666,11 @@ export default function App() {
   const commentCountBySha = useMemo(
     () => countOpenCommentsBySha(comments, messageEdits),
     [comments, messageEdits],
+  )
+
+  const resolvedCommentCountBySha = useMemo(
+    () => countResolvedCommentsBySha(comments),
+    [comments],
   )
 
   const visibleCommits = useMemo(
@@ -1412,18 +1421,25 @@ export default function App() {
                           <ol>
                             {visibleCommits.map((c) => {
                               const reviewed = reviewedSet.has(c.sha)
-                              const commentCount = commentCountBySha.get(c.sha) ?? 0
+                              const openCount = commentCountBySha.get(c.sha) ?? 0
+                              const resolvedCount = resolvedCommentCountBySha.get(c.sha) ?? 0
+                              const commentCount = openCount || resolvedCount
+                              const onlyResolved = openCount === 0
                               const editedMessage = hasMessageEdit(messageEdits[c.sha])
                               const openCommentCount = editedMessage
-                                ? commentCount - 1
-                                : commentCount
+                                ? openCount - 1
+                                : openCount
                               const commentCountTitle = editedMessage
                                 ? openCommentCount > 0
                                   ? `${openCommentCount} comment${
                                       openCommentCount === 1 ? '' : 's'
                                     }, commit message edited`
                                   : 'Commit message edited'
-                                : `${commentCount} comment${commentCount === 1 ? '' : 's'}`
+                                : onlyResolved
+                                  ? `${resolvedCount} resolved comment${
+                                      resolvedCount === 1 ? '' : 's'
+                                    }`
+                                  : `${openCount} comment${openCount === 1 ? '' : 's'}`
                               return (
                                 <li
                                   key={c.sha}
@@ -1446,7 +1462,11 @@ export default function App() {
                                     <span className="commit-row-stats">
                                       <FileCount count={c.fileCount} />
                                       <DiffStat {...c.stats} />
-                                      <CommentCount count={commentCount} title={commentCountTitle} />
+                                      <CommentCount
+                                        count={commentCount}
+                                        resolved={onlyResolved}
+                                        title={commentCountTitle}
+                                      />
                                       <button
                                         type="button"
                                         className={`commit-reviewed${reviewed ? ' is-reviewed' : ''}`}
@@ -1526,6 +1546,7 @@ export default function App() {
                 messageEdit={messageEdits[selected.sha]}
                 reviewed={reviewedSet.has(selected.sha)}
                 commentCount={commentCountBySha.get(selected.sha) ?? 0}
+                resolvedCommentCount={resolvedCommentCountBySha.get(selected.sha) ?? 0}
                 onReviewFileChange={(file) => {
                   setComments(file.comments)
                   setMessageEdits(file.messageEdits ?? {})

@@ -216,6 +216,7 @@ type Props = {
   messageEdit: MessageEdit | undefined
   reviewed: boolean
   commentCount: number
+  resolvedCommentCount?: number
   onReviewFileChange: (file: CommentsFile) => void
   initialFilePath?: string | null
   onFilePathChange?: (path: string | null) => void
@@ -2311,6 +2312,7 @@ export function CommitReview({
   messageEdit,
   reviewed,
   commentCount,
+  resolvedCommentCount = 0,
   onReviewFileChange,
   initialFilePath,
   onFilePathChange,
@@ -3148,7 +3150,10 @@ export function CommitReview({
             <CommitShaCopy sha={commit.sha} shortSha={commit.shortSha} />
             <FileCount count={commit.fileCount} />
             <DiffStat {...sumDiffStats(files)} />
-            <CommentCount count={commentCount} />
+            <CommentCount
+              count={commentCount || resolvedCommentCount}
+              resolved={commentCount === 0}
+            />
           </p>
         </div>
         <div className="commit-toolbar">
