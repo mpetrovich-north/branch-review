@@ -99,6 +99,7 @@ import {
   type GapExpansions,
 } from './expandGaps'
 import { countFileDiffStats, DiffStat, sumDiffStats } from './DiffStat'
+import { formatFileCountTitle, formatFileStatusTitle } from './diffStatLabels'
 import { CommentCount } from './CommentCount'
 import { FileCount } from './FileCount'
 import {
@@ -1477,7 +1478,10 @@ function FileTree({
                 onClick={() => onSelectFile(node.path)}
               >
                 <span className="file-tree-chevron file-tree-chevron-spacer" aria-hidden="true" />
-                <span className={`status status-${node.file.status}`}>
+                <span
+                  className={`status status-${node.file.status}`}
+                  title={formatFileStatusTitle(node.file.status)}
+                >
                   <StatusIcon status={node.file.status} />
                 </span>
                 <FileIcon className="file-tree-icon" />
@@ -1525,7 +1529,12 @@ function FileTypeList({
         <section key={group.label} aria-label={group.label}>
           <h4 className="file-type-heading">
             {group.label}
-            <span className="file-type-count">{group.files.length}</span>
+            <span
+              className="file-type-count"
+              title={formatFileCountTitle(group.files.length)}
+            >
+              {group.files.length}
+            </span>
           </h4>
           <ul className="file-tree">
             {group.files.map((file) => {
@@ -1548,7 +1557,10 @@ function FileTypeList({
                       className="file-tree-file-select"
                       onClick={() => onSelectFile(file.path)}
                     >
-                      <span className={`status status-${file.status}`}>
+                      <span
+                        className={`status status-${file.status}`}
+                        title={formatFileStatusTitle(file.status)}
+                      >
                         <StatusIcon status={file.status} />
                       </span>
                       <FileIcon className="file-tree-icon" />
@@ -1945,7 +1957,10 @@ const FileDiffSection = memo(function FileDiffSection({
           >
             {expanded ? <CollapseAllIcon /> : <ExpandAllIcon />}
           </button>
-          <span className={`status status-${file.status}`}>
+          <span
+            className={`status status-${file.status}`}
+            title={formatFileStatusTitle(file.status)}
+          >
             <StatusIcon status={file.status} />
           </span>
           <FileIcon className="diff-file-icon" />

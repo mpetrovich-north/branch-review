@@ -1,3 +1,8 @@
+import {
+  formatAddedLinesTitle,
+  formatDiffCount,
+  formatRemovedLinesTitle,
+} from './diffStatLabels'
 import type { DiffFile, DiffStatCounts } from './types'
 
 export type { DiffStatCounts }
@@ -23,25 +28,26 @@ export function sumDiffStats(files: DiffFile[]): DiffStatCounts {
   return { added, removed }
 }
 
-function formatCount(n: number): string {
-  return n.toLocaleString('en-US')
-}
-
 export function DiffStat({
   added,
   removed,
   className,
 }: DiffStatCounts & { className?: string }) {
+  const addedTitle = formatAddedLinesTitle(added)
+  const removedTitle = formatRemovedLinesTitle(removed)
+  const wrapperClass = className ? `diff-stat ${className}` : 'diff-stat'
+
   return (
-    <span
-      className={className ? `diff-stat ${className}` : 'diff-stat'}
-      aria-label={`${formatCount(added)} added, ${formatCount(removed)} removed`}
-    >
+    <span className={wrapperClass} aria-label={`${addedTitle}, ${removedTitle}`}>
       {added > 0 ? (
-        <span className="diff-stat-added">+{formatCount(added)}</span>
+        <span className="diff-stat-added" title={addedTitle}>
+          +{formatDiffCount(added)}
+        </span>
       ) : null}
       {removed > 0 ? (
-        <span className="diff-stat-removed">−{formatCount(removed)}</span>
+        <span className="diff-stat-removed" title={removedTitle}>
+          −{formatDiffCount(removed)}
+        </span>
       ) : null}
     </span>
   )
