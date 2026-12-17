@@ -350,7 +350,7 @@ app.get(
   asyncHandler(async (req, res) => {
     const repoPath = await resolveRepo(req)
     const sha = String(req.params.sha)
-    const strategy = req.query.strategy ?? 'lines'
+    const strategy = req.query.strategy ?? 'structural'
     if (!isDiffStrategy(strategy)) {
       res.status(400).json({ error: 'Unknown diff strategy' })
       return

@@ -289,9 +289,9 @@ export type DiffFile = {
 }
 
 /**
- * Diff strategies a client can request. `lines` (the default) is git's own
- * line diff. `structural` pairs declarations by name before diffing lines
- * (see structuralDiff.ts).
+ * Diff strategies a client can request. `structural` (the default) pairs
+ * declarations by name before diffing lines (see structuralDiff.ts). `lines`
+ * is git's own line diff.
  */
 export const DIFF_STRATEGIES = ['structural', 'lines'] as const
 
@@ -329,7 +329,7 @@ export async function getCommitDiff(
   sha: string,
   options: CommitDiffOptions = {},
 ): Promise<DiffFile[]> {
-  const { strategy = 'lines', path, oldPath } = options
+  const { strategy = 'structural', path, oldPath } = options
   const args = ['show', '--format=', '--unified=3', '--find-renames', sha]
   if (path) {
     args.push('--', path)
