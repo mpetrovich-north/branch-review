@@ -287,6 +287,7 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [diffLoading, setDiffLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [resolvingBase, setResolvingBase] = useState(false)
   const [savingConfig, setSavingConfig] = useState(false)
   const [applyDrivers, setApplyDrivers] = useState<DriversReport | null>(null)
   const [applyingAction, setApplyingAction] = useState<'apply-comments' | 'cleanup-commits' | null>(
@@ -303,6 +304,7 @@ export default function App() {
   const [commitFilter, setCommitFilter] = useState<CommitFilter>(readStoredCommitFilter)
   const [bulkReviewing, setBulkReviewing] = useState(false)
   const hydrated = useRef(false)
+  const baseSuggestGen = useRef(0)
   const configSaveGen = useRef(0)
   const autoApplyToggleInFlight = useRef(false)
   const preferShaRef = useRef<string | null>(parseViewUrl().commitSha)
@@ -370,8 +372,10 @@ export default function App() {
       hydrated.current = false
       // Cancel in-flight config saves and drop the previous repo's branches so
       // we never PUT a compare branch that does not exist in the new repo.
+      baseSuggestGen.current += 1
       configSaveGen.current += 1
       baseLockedRef.current = false
+      setResolvingBase(false)
       setError(null)
       setCommits([])
       setFiles([])
@@ -452,32 +456,38 @@ export default function App() {
     }
   }, [loadRepo])
 
-  useEffect(() => {
-    if (!hydrated.current || !reviewDraft.trim() || !getActiveRepoPath()) return
-    let cancelled = false
-    const handle = window.setTimeout(() => {
-      const review = reviewDraft.trim()
-      fetchSuggestedBase(review)
-        .then((res) => {
-          if (cancelled) return
-          // Keep a saved or manually chosen base; unlock happens when review changes.
-          if (baseLockedRef.current) return
-          if (res.suggestedBase) {
-            setBaseDraft(res.suggestedBase.baseBranch)
-          }
-        })
-        .catch(() => {
-          /* keep prior base */
-        })
-    }, 200)
-    return () => {
-      cancelled = true
-      window.clearTimeout(handle)
+  const selectReviewBranch = useCallback(async (nextReview: string) => {
+    const requestedRepo = getActiveRepoPath()
+    const gen = ++baseSuggestGen.current
+    configSaveGen.current += 1
+    baseLockedRef.current = false
+    setReviewDraft(nextReview)
+
+    const trimmed = nextReview.trim()
+    if (!trimmed || !requestedRepo) {
+      setResolvingBase(false)
+      return
     }
-  }, [reviewDraft, repoPath])
+
+    setResolvingBase(true)
+    setError(null)
+    try {
+      const res = await fetchSuggestedBase(trimmed)
+      if (baseSuggestGen.current !== gen || getActiveRepoPath() !== requestedRepo) return
+      if (!baseLockedRef.current && res.suggestedBase?.baseBranch) {
+        setBaseDraft(res.suggestedBase.baseBranch)
+      }
+    } catch {
+      /* keep prior base */
+    } finally {
+      if (baseSuggestGen.current === gen && getActiveRepoPath() === requestedRepo) {
+        setResolvingBase(false)
+      }
+    }
+  }, [])
 
   useEffect(() => {
-    if (!hydrated.current || !meta || !getActiveRepoPath()) return
+    if (!hydrated.current || !meta || !getActiveRepoPath() || resolvingBase) return
     const reviewBranch = reviewDraft.trim()
     const baseBranch = baseDraft.trim()
     if (!reviewBranch || !baseBranch || reviewBranch === baseBranch) {
@@ -491,37 +501,34 @@ export default function App() {
 
     const gen = ++configSaveGen.current
     let cancelled = false
-    const handle = window.setTimeout(() => {
-      setSavingConfig(true)
-      setError(null)
-      saveConfig({
-        baseBranch,
-        reviewBranch,
-        autoApply: meta?.config?.autoApply,
-        autoApplyDriver: meta?.config?.autoApplyDriver,
-        autoApplyModel: meta?.config?.autoApplyModel,
-        autoApplyDelaySeconds: meta?.config?.autoApplyDelaySeconds ?? 0,
+    setSavingConfig(true)
+    setError(null)
+    saveConfig({
+      baseBranch,
+      reviewBranch,
+      autoApply: meta?.config?.autoApply,
+      autoApplyDriver: meta?.config?.autoApplyDriver,
+      autoApplyModel: meta?.config?.autoApplyModel,
+      autoApplyDelaySeconds: meta?.config?.autoApplyDelaySeconds ?? 0,
+    })
+      .then(async ({ config }) => {
+        if (cancelled || configSaveGen.current !== gen) return
+        setMeta((m) => (m ? { ...m, config } : m))
+        await loadReviewData()
       })
-        .then(async ({ config }) => {
-          if (cancelled || configSaveGen.current !== gen) return
-          setMeta((m) => (m ? { ...m, config } : m))
-          await loadReviewData()
-        })
-        .catch((e) => {
-          if (!cancelled && configSaveGen.current === gen) {
-            setError(e instanceof Error ? e.message : 'Failed to save config')
-          }
-        })
-        .finally(() => {
-          if (configSaveGen.current === gen) setSavingConfig(false)
-        })
-    }, 250)
+      .catch((e) => {
+        if (!cancelled && configSaveGen.current === gen) {
+          setError(e instanceof Error ? e.message : 'Failed to save config')
+        }
+      })
+      .finally(() => {
+        if (configSaveGen.current === gen) setSavingConfig(false)
+      })
 
     return () => {
       cancelled = true
-      window.clearTimeout(handle)
     }
-  }, [reviewDraft, baseDraft, meta, loadReviewData, repoPath])
+  }, [reviewDraft, baseDraft, resolvingBase, meta, loadReviewData, repoPath])
 
   useEffect(() => {
     const repo = repos.find((r) => r.path === repoPath)?.name
@@ -560,8 +567,20 @@ export default function App() {
           return
         }
       }
-      if (url.reviewBranch) setReviewDraft(url.reviewBranch)
-      if (url.baseBranch) setBaseDraft(url.baseBranch)
+      if (url.reviewBranch && url.baseBranch) {
+        baseSuggestGen.current += 1
+        baseLockedRef.current = true
+        setResolvingBase(false)
+        setReviewDraft(url.reviewBranch)
+        setBaseDraft(url.baseBranch)
+      } else if (url.reviewBranch) {
+        void selectReviewBranch(url.reviewBranch)
+      } else if (url.baseBranch) {
+        baseSuggestGen.current += 1
+        baseLockedRef.current = true
+        setResolvingBase(false)
+        setBaseDraft(url.baseBranch)
+      }
       if (url.commitSha && commits.length > 0) {
         const sha = matchCommitSha(commits, url.commitSha)
         if (sha) setSelectedSha(sha)
@@ -569,10 +588,10 @@ export default function App() {
     }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
-  }, [repos, repoPath, commits, loadRepo])
+  }, [repos, repoPath, commits, loadRepo, selectReviewBranch])
 
   useEffect(() => {
-    if (!repoPath || !hydrated.current) return
+    if (!repoPath || !hydrated.current || resolvingBase) return
     const repo = repos.find((r) => r.path === repoPath)
     if (!repo) return
     const review = reviewDraft.trim()
@@ -589,14 +608,7 @@ export default function App() {
     if (selectedSha && preferShaRef.current === selectedSha) {
       preferShaRef.current = null
     }
-  }, [
-    repoPath,
-    repos,
-    reviewDraft,
-    baseDraft,
-    selectedSha,
-    activeFilePath,
-  ])
+  }, [repoPath, repos, reviewDraft, baseDraft, resolvingBase, selectedSha, activeFilePath])
 
   const needsReviewPick = Boolean(meta && !configIsReady(meta.config))
   const showSetupHint = needsReviewPick && !commitsCollapsed
@@ -760,7 +772,7 @@ export default function App() {
   }, [comments, commits, ready, autoApplyEnabled])
 
   useEffect(() => {
-    if (!ready || !getActiveRepoPath()) {
+    if (!ready || !getActiveRepoPath() || resolvingBase || savingConfig) {
       return
     }
     const handle = window.setInterval(() => {
@@ -769,7 +781,7 @@ export default function App() {
       })
     }, 3000)
     return () => window.clearInterval(handle)
-  }, [ready, repoPath, loadReviewData])
+  }, [ready, repoPath, resolvingBase, savingConfig, loadReviewData])
 
   async function onRepoChange(next: string) {
     if (next === CHANGE_DIRECTORY_VALUE) {
@@ -826,14 +838,18 @@ export default function App() {
   }
 
   function selectBase(base: string) {
+    baseSuggestGen.current += 1
     baseLockedRef.current = true
+    setResolvingBase(false)
     setBaseDraft(base)
   }
 
   async function changeScanDirectory() {
     setLoading(true)
     setError(null)
+    baseSuggestGen.current += 1
     configSaveGen.current += 1
+    setResolvingBase(false)
     try {
       const listed = await pickRepoRoot()
       if (listed.cancelled) return
@@ -1149,8 +1165,7 @@ export default function App() {
             id="review-branch"
             value={reviewDraft}
             onChange={(e) => {
-              baseLockedRef.current = false
-              setReviewDraft(e.target.value)
+              void selectReviewBranch(e.target.value)
             }}
             disabled={!meta}
           >
@@ -1213,7 +1228,7 @@ export default function App() {
           disabled={!ready}
           scopeKey={`${repoPath}:${reviewDraft}`}
           driver={chosenDriver}
-          driverDisabled={savingConfig}
+          driverDisabled={savingConfig || resolvingBase}
           model={meta?.config?.autoApplyModel ?? ''}
           onApply={(action) => void runApplyAction(action)}
           onToggleAutoApply={(checked) => void toggleAutoApply(checked)}
@@ -1222,7 +1237,9 @@ export default function App() {
         />
       </div>
       {driverHint ? <p className="apply-driver-hint">{driverHint}</p> : null}
-      {savingConfig ? <span className="muted updating-label">Updating…</span> : null}
+      {savingConfig || resolvingBase ? (
+        <span className="muted updating-label">Updating…</span>
+      ) : null}
     </div>
   )
 

@@ -735,32 +735,30 @@ export async function inferStackBaseBranch(
     }
   }
 
-  const locals = (await git(repoPath, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']))
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const stackedLocals = filterCandidateLocalBranches(
+    await listMergedLocalBranches(repoPath, reviewSha, defaultSha),
+    reviewBranch,
+    reviewSha,
+  )
 
-  type Cand = { name: string; fromDefault: number; ahead: number }
-  const cands: Cand[] = []
-
-  for (const name of locals) {
-    if (name === reviewBranch) continue
-    if (isInternalReviewBranch(name)) continue
-    try {
-      const tip = (await git(repoPath, ['rev-parse', `${name}^{commit}`])).trim()
-      await git(repoPath, ['merge-base', '--is-ancestor', tip, reviewSha])
-      const fromDefault = Number(
-        (await git(repoPath, ['rev-list', '--count', `${defaultSha}..${tip}`])).trim(),
-      )
-      const ahead = Number(
-        (await git(repoPath, ['rev-list', '--count', `${tip}..${reviewSha}`])).trim(),
-      )
-      if (ahead === 0) continue
-      cands.push({ name, fromDefault, ahead })
-    } catch {
-      // not an ancestor of the review tip
+  let candidateLocals = stackedLocals
+  if (candidateLocals.length === 0) {
+    const defaultIsAncestor = await isAncestorOf(repoPath, defaultBranch, reviewSha)
+    if (defaultIsAncestor) {
+      return {
+        baseBranch: defaultBranch,
+        kind: 'default',
+        detail: `default branch ${defaultBranch}`,
+      }
     }
+    candidateLocals = filterCandidateLocalBranches(
+      await listMergedLocalBranches(repoPath, reviewSha),
+      reviewBranch,
+      reviewSha,
+    )
   }
+
+  const cands = await scoreBaseCandidates(repoPath, candidateLocals, defaultSha, reviewSha)
 
   if (cands.length === 0) {
     return {
@@ -787,11 +785,70 @@ export async function inferStackBaseBranch(
   }
 }
 
-async function isAncestorOf(
+type LocalBranchRef = { name: string; tip: string }
+type BaseCandidate = { name: string; fromDefault: number; ahead: number }
+
+async function listMergedLocalBranches(
   repoPath: string,
-  branch: string,
-  sha: string,
-): Promise<boolean> {
+  mergedIntoSha: string,
+  notMergedIntoSha?: string,
+): Promise<LocalBranchRef[]> {
+  const args = ['for-each-ref', `--merged=${mergedIntoSha}`]
+  if (notMergedIntoSha) {
+    args.push(`--no-merged=${notMergedIntoSha}`)
+  }
+  args.push('--format=%(refname:short)\t%(objectname)', 'refs/heads')
+  const raw = await git(repoPath, args)
+  const branches: LocalBranchRef[] = []
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const [name, tip] = trimmed.split('\t')
+    if (name && tip) {
+      branches.push({ name, tip })
+    }
+  }
+  return branches
+}
+
+function filterCandidateLocalBranches(
+  branches: LocalBranchRef[],
+  reviewBranch: string,
+  reviewSha: string,
+): LocalBranchRef[] {
+  const filtered = branches.filter(
+    ({ name, tip }) => name !== reviewBranch && !isInternalReviewBranch(name) && tip !== reviewSha,
+  )
+  return filtered
+}
+
+async function scoreBaseCandidates(
+  repoPath: string,
+  branches: LocalBranchRef[],
+  defaultSha: string,
+  reviewSha: string,
+): Promise<BaseCandidate[]> {
+  const scored = await Promise.all(
+    branches.map(async ({ name, tip }): Promise<BaseCandidate | null> => {
+      try {
+        const [fromDefaultRaw, aheadRaw] = await Promise.all([
+          git(repoPath, ['rev-list', '--count', `${defaultSha}..${tip}`]),
+          git(repoPath, ['rev-list', '--count', `${tip}..${reviewSha}`]),
+        ])
+        const fromDefault = Number(fromDefaultRaw.trim())
+        const ahead = Number(aheadRaw.trim())
+        if (ahead === 0) return null
+        return { name, fromDefault, ahead }
+      } catch {
+        return null
+      }
+    }),
+  )
+  const candidates = scored.filter((cand): cand is BaseCandidate => cand !== null)
+  return candidates
+}
+
+async function isAncestorOf(repoPath: string, branch: string, sha: string): Promise<boolean> {
   try {
     const tip = await resolveCommitish(repoPath, branch)
     await git(repoPath, ['merge-base', '--is-ancestor', tip, sha])
