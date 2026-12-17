@@ -260,7 +260,13 @@ export function createComment(body: unknown) {
 
 export function updateComment(
   id: string,
-  patch: { body?: string; resolved?: boolean; dispatched?: boolean; autoApplyPaused?: boolean },
+  patch: {
+    body?: string
+    resolved?: boolean
+    dispatched?: boolean
+    autoApplyPaused?: boolean
+    lastReadAt?: string
+  },
 ) {
   return request<CommentsFile>(`/api/comments/${id}`, {
     method: 'PATCH',

@@ -18,6 +18,7 @@ import {
   setReviewed,
 } from './api'
 import {
+  commitShasWithUnreadReplies,
   countOpenCommentsBySha,
   countResolvedCommentsBySha,
   hasMessageEdit,
@@ -639,6 +640,11 @@ export default function App() {
 
   const resolvedCommentCountBySha = useMemo(
     () => countResolvedCommentsBySha(comments),
+    [comments],
+  )
+
+  const unreadCommitShas = useMemo(
+    () => commitShasWithUnreadReplies(comments),
     [comments],
   )
 
@@ -1434,6 +1440,7 @@ export default function App() {
                                       <CommentCount
                                         count={commentCount}
                                         resolved={onlyResolved}
+                                        hasUnread={unreadCommitShas.has(c.sha)}
                                         title={commentCountTitle}
                                       />
                                       <button

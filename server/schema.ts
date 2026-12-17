@@ -52,6 +52,7 @@ const commentAutoApplyFields = {
   applyError: z.string().optional(),
   applyCommitSha: z.string().min(1).optional(),
   replies: z.array(commentReplySchema).optional(),
+  lastReadAt: z.string().datetime().optional(),
 }
 
 export const lineCommentSchema = z
@@ -218,15 +219,17 @@ export const updateCommentSchema = z
     resolved: z.boolean().optional(),
     dispatched: z.boolean().optional(),
     autoApplyPaused: z.boolean().optional(),
+    lastReadAt: z.string().datetime().optional(),
   })
   .refine(
     (value) =>
       value.body !== undefined ||
       value.resolved !== undefined ||
       value.dispatched !== undefined ||
-      value.autoApplyPaused !== undefined,
+      value.autoApplyPaused !== undefined ||
+      value.lastReadAt !== undefined,
     {
-      message: 'Provide body, resolved, dispatched and/or autoApplyPaused',
+      message: 'Provide body, resolved, dispatched, autoApplyPaused and/or lastReadAt',
     },
   )
 

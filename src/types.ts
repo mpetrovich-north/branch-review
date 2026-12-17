@@ -45,6 +45,7 @@ export type LineComment = {
   applyError?: string
   applyCommitSha?: string
   replies?: CommentReply[]
+  lastReadAt?: string
 }
 
 export type FileComment = {
@@ -66,6 +67,7 @@ export type FileComment = {
   applyError?: string
   applyCommitSha?: string
   replies?: CommentReply[]
+  lastReadAt?: string
 }
 
 export type CommitComment = {
@@ -86,6 +88,7 @@ export type CommitComment = {
   applyError?: string
   applyCommitSha?: string
   replies?: CommentReply[]
+  lastReadAt?: string
 }
 
 export type Comment = LineComment | FileComment | CommitComment

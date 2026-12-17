@@ -1,3 +1,4 @@
+import { commentThreadReplies } from './commentThread.js'
 import type { Comment, MessageEdit } from './types.js'
 
 export function formatCommentHeaderContext(comment: Comment): string {
@@ -45,4 +46,24 @@ export function countResolvedCommentsBySha(comments: Comment[]): Map<string, num
     counts.set(comment.commitSha, (counts.get(comment.commitSha) ?? 0) + 1)
   }
   return counts
+}
+
+export function hasUnreadAgentReply(comment: Comment): boolean {
+  if (isCommentResolved(comment)) return false
+  const replies = commentThreadReplies(comment)
+  const latestReply = replies[replies.length - 1]
+  if (!latestReply || latestReply.role !== 'agent') return false
+  if (!comment.lastReadAt) return true
+  const isUnread = latestReply.createdAt > comment.lastReadAt
+  return isUnread
+}
+
+export function commitShasWithUnreadReplies(comments: Comment[]): Set<string> {
+  const shas = new Set<string>()
+  for (const comment of comments) {
+    if (hasUnreadAgentReply(comment)) {
+      shas.add(comment.commitSha)
+    }
+  }
+  return shas
 }

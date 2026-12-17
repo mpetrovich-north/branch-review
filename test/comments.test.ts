@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  commitShasWithUnreadReplies,
   countOpenCommentsBySha,
   countResolvedCommentsBySha,
   formatCommentHeaderContext,
   hasMessageEdit,
+  hasUnreadAgentReply,
 } from '../src/comments.js'
 import type { Comment, FileComment, LineComment, MessageEdit } from '../src/types.js'
 
@@ -144,6 +146,159 @@ describe('hasMessageEdit', () => {
 
     assert.equal(subjectResult, true)
     assert.equal(bodyResult, true)
+  })
+})
+
+describe('hasUnreadAgentReply', () => {
+  it('when an open comment has an agent reply and no lastReadAt then returns true', () => {
+    const comment: Comment = {
+      ...buildCommitComment('sha1', 'c1'),
+      replies: [
+        {
+          id: 'r1',
+          role: 'agent',
+          body: 'Because it caches values.',
+          createdAt: '2026-01-01T00:05:00.000Z',
+        },
+      ],
+    }
+
+    const result = hasUnreadAgentReply(comment)
+
+    assert.equal(result, true)
+  })
+
+  it('when an open comment has an agent reply newer than lastReadAt then returns true', () => {
+    const comment: Comment = {
+      ...buildCommitComment('sha1', 'c1'),
+      lastReadAt: '2026-01-01T00:04:00.000Z',
+      replies: [
+        {
+          id: 'r1',
+          role: 'agent',
+          body: 'Because it caches values.',
+          createdAt: '2026-01-01T00:05:00.000Z',
+        },
+      ],
+    }
+
+    const result = hasUnreadAgentReply(comment)
+
+    assert.equal(result, true)
+  })
+
+  it('when lastReadAt is at or after the latest agent reply then returns false', () => {
+    const comment: Comment = {
+      ...buildCommitComment('sha1', 'c1'),
+      lastReadAt: '2026-01-01T00:05:00.000Z',
+      replies: [
+        {
+          id: 'r1',
+          role: 'agent',
+          body: 'Because it caches values.',
+          createdAt: '2026-01-01T00:05:00.000Z',
+        },
+      ],
+    }
+
+    const result = hasUnreadAgentReply(comment)
+
+    assert.equal(result, false)
+  })
+
+  it('when the latest reply is from the reviewer then returns false', () => {
+    const comment: Comment = {
+      ...buildCommitComment('sha1', 'c1'),
+      replies: [
+        {
+          id: 'r1',
+          role: 'agent',
+          body: 'First answer.',
+          createdAt: '2026-01-01T00:05:00.000Z',
+        },
+        {
+          id: 'r2',
+          role: 'reviewer',
+          body: 'Thanks, one more question.',
+          createdAt: '2026-01-01T00:06:00.000Z',
+        },
+      ],
+    }
+
+    const result = hasUnreadAgentReply(comment)
+
+    assert.equal(result, false)
+  })
+
+  it('when a comment with an agent reply is resolved then returns false', () => {
+    const comment: Comment = {
+      ...buildCommitComment('sha1', 'c1', true),
+      replies: [
+        {
+          id: 'r1',
+          role: 'agent',
+          body: 'Done.',
+          createdAt: '2026-01-01T00:05:00.000Z',
+        },
+      ],
+    }
+
+    const result = hasUnreadAgentReply(comment)
+
+    assert.equal(result, false)
+  })
+
+  it('when an open comment has no replies then returns false', () => {
+    const comment = buildCommitComment('sha1', 'c1')
+
+    const result = hasUnreadAgentReply(comment)
+
+    assert.equal(result, false)
+  })
+})
+
+describe('commitShasWithUnreadReplies', () => {
+  it('when comments span multiple commits then returns only commit shas with unread agent replies', () => {
+    const comments: Comment[] = [
+      {
+        ...buildCommitComment('sha1', 'c1'),
+        replies: [
+          {
+            id: 'r1',
+            role: 'agent',
+            body: 'Unread answer.',
+            createdAt: '2026-01-01T00:05:00.000Z',
+          },
+        ],
+      },
+      {
+        ...buildCommitComment('sha2', 'c2'),
+        lastReadAt: '2026-01-01T00:06:00.000Z',
+        replies: [
+          {
+            id: 'r2',
+            role: 'agent',
+            body: 'Read answer.',
+            createdAt: '2026-01-01T00:05:00.000Z',
+          },
+        ],
+      },
+      {
+        ...buildCommitComment('sha3', 'c3', true),
+        replies: [
+          {
+            id: 'r3',
+            role: 'agent',
+            body: 'Resolved answer.',
+            createdAt: '2026-01-01T00:05:00.000Z',
+          },
+        ],
+      },
+    ]
+
+    const shas = commitShasWithUnreadReplies(comments)
+
+    assert.deepEqual([...shas], ['sha1'])
   })
 })
 

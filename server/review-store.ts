@@ -534,6 +534,10 @@ function applyCommentUpdate(comment: Comment, data: UpdateCommentInput): Comment
     }
   }
 
+  if (data.lastReadAt !== undefined) {
+    next.lastReadAt = data.lastReadAt
+  }
+
   return next
 }
 

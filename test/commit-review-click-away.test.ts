@@ -374,19 +374,52 @@ describe('EditableComment resolved state', () => {
     assert.deepEqual(view.requests[0].body, { body: 'Follow-up question' })
   })
 
-  it('when an unresolved comment is rendered then hides Resolve and renders Delete as an icon button', async () => {
+  it('when an unresolved comment is rendered then shows Resolve and renders Delete as an icon button', async () => {
     const view = await renderReview({ comments: [buildComment({ body: 'original' })] })
 
     const resolveButton = view.container.querySelector<HTMLButtonElement>('.comment-resolve-btn')
     const deleteButton = view.container.querySelector<HTMLButtonElement>('.comment-delete-btn')
 
-    assert.equal(resolveButton, null)
+    assert.ok(resolveButton)
+    assert.equal(resolveButton.textContent?.trim(), 'Resolve')
     assert.ok(deleteButton)
     assert.equal(deleteButton.getAttribute('aria-label'), 'Delete comment')
     assert.equal(deleteButton.getAttribute('title'), 'Delete comment')
     assert.equal(deleteButton.textContent?.trim(), '')
     assert.equal(deleteButton.classList.contains('btn'), false)
     assert.equal(deleteButton.classList.contains('comment-icon-btn'), true)
+
+    await pressButton(resolveButton)
+
+    assert.equal(view.requests.length, 1)
+    assert.equal(view.requests[0].method, 'PATCH')
+    assert.equal(view.requests[0].path, '/api/comments/c1')
+    assert.deepEqual(view.requests[0].body, { resolved: true })
+  })
+
+  it('when an unread comment thread is clicked then marks it read with lastReadAt', async () => {
+    const unreadComment = {
+      ...buildComment({ body: 'Why is this here?' }),
+      replies: [
+        {
+          id: 'r1',
+          role: 'agent',
+          body: 'It handles retries.',
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+      ],
+    }
+    const view = await renderReview({ comments: [unreadComment] })
+    const thread = view.container.querySelector<HTMLElement>('.comment-thread')
+    assert.ok(thread)
+
+    await act(async () => thread.click())
+
+    const readRequests = view.requests.filter(
+      (request) => request.method === 'PATCH' && request.path === '/api/comments/c1',
+    )
+    assert.equal(readRequests.length, 1)
+    assert.equal(typeof readRequests[0].body?.lastReadAt, 'string')
   })
 })
 

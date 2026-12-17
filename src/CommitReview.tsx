@@ -35,6 +35,7 @@ import {
   removeComment,
   setCommentAutoApplyPaused,
   setCommentDispatched,
+  setCommentResolved,
   setReviewed,
   addCommentReply,
   deleteCommentReply,
@@ -49,7 +50,7 @@ import {
   msUntilAutoDispatch,
 } from './commentApply'
 import { commentThreadReplies } from './commentThread'
-import { formatCommentHeaderContext } from './comments'
+import { formatCommentHeaderContext, hasUnreadAgentReply } from './comments'
 import { buildViewUrl, parseViewUrl } from './viewUrl'
 import {
   buildFileTree,
@@ -73,6 +74,7 @@ import {
   AgentIcon,
   CaretLeftIcon,
   CaretRightIcon,
+  CheckIcon,
   ClockIcon,
   CollapseAllIcon,
   CommentBubbleIcon,
@@ -889,6 +891,8 @@ function EditableComment({
   onDeleteReply,
   onDispatch,
   onAutoApplyPause,
+  onResolve,
+  onMarkRead,
   onDelete,
   onHoverChange,
   dispatchingCommentIds,
@@ -904,6 +908,8 @@ function EditableComment({
   onDeleteReply: (commentId: string, replyId: string) => Promise<void>
   onDispatch: (id: string, dispatched: boolean) => Promise<void>
   onAutoApplyPause: (id: string, paused: boolean) => Promise<void>
+  onResolve: (id: string) => Promise<void>
+  onMarkRead: (comment: Comment) => Promise<void>
   onDelete: (id: string) => Promise<void>
   onHoverChange?: (id: string | null) => void
   className?: string
@@ -1048,6 +1054,8 @@ function EditableComment({
     <div
       id={commentDomId(comment.id)}
       className={threadClass}
+      onClick={() => void onMarkRead(comment)}
+      onFocus={() => void onMarkRead(comment)}
       onBlur={saveOnClickAway}
       onMouseDown={editing ? keepEditorFocus : undefined}
       onMouseEnter={() => onHoverChange?.(comment.id)}
@@ -1314,6 +1322,18 @@ function EditableComment({
                         {showDispatchSpinner ? 'Applying…' : 'Apply'}
                       </button>
                     )}
+                    {resolved ? null : (
+                      <button
+                        type="button"
+                        className="btn ghost comment-resolve-btn"
+                        title="Resolve comment"
+                        disabled={busy}
+                        onClick={() => void onResolve(comment.id)}
+                      >
+                        <CheckIcon />
+                        Resolve
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn comment-reply-btn"
@@ -1355,6 +1375,7 @@ function FileTree({
   expanded,
   commentCounts,
   resolvedCommentCounts,
+  unreadCommentPaths,
   overflowHoverPath,
   onToggleDir,
   onSelectFile,
@@ -1368,6 +1389,7 @@ function FileTree({
   expanded: Set<string>
   commentCounts: Map<string, number>
   resolvedCommentCounts: Map<string, number>
+  unreadCommentPaths: ReadonlySet<string>
   overflowHoverPath: string | null
   onToggleDir: (path: string) => void
   onSelectFile: (path: string) => void
@@ -1428,6 +1450,7 @@ function FileTree({
                     expanded={expanded}
                     commentCounts={commentCounts}
                     resolvedCommentCounts={resolvedCommentCounts}
+                    unreadCommentPaths={unreadCommentPaths}
                     overflowHoverPath={overflowHoverPath}
                     onToggleDir={onToggleDir}
                     onSelectFile={onSelectFile}
@@ -1483,6 +1506,7 @@ function FileTree({
               <CommentCount
                 count={count}
                 resolved={onlyResolved}
+                hasUnread={unreadCommentPaths.has(node.path)}
                 onClick={() => onJumpToFirstComment(node.path)}
               />
             </div>
@@ -1499,6 +1523,7 @@ function FileTypeList({
   activePath,
   commentCounts,
   resolvedCommentCounts,
+  unreadCommentPaths,
   overflowHoverPath,
   onSelectFile,
   onJumpToFirstComment,
@@ -1510,6 +1535,7 @@ function FileTypeList({
   activePath: string | undefined
   commentCounts: Map<string, number>
   resolvedCommentCounts: Map<string, number>
+  unreadCommentPaths: ReadonlySet<string>
   overflowHoverPath: string | null
   onSelectFile: (path: string) => void
   onJumpToFirstComment: (path: string) => void
@@ -1574,6 +1600,7 @@ function FileTypeList({
                     <CommentCount
                       count={count}
                       resolved={onlyResolved}
+                      hasUnread={unreadCommentPaths.has(file.path)}
                       onClick={() => onJumpToFirstComment(file.path)}
                     />
                   </div>
@@ -1635,6 +1662,8 @@ const FileDiffSection = memo(function FileDiffSection({
   onDeleteReply,
   onDispatch,
   onAutoApplyPause,
+  onResolve,
+  onMarkRead,
   onDelete,
   autoApplyEnabled,
   showWhitespace,
@@ -1672,6 +1701,8 @@ const FileDiffSection = memo(function FileDiffSection({
   onDeleteReply: (commentId: string, replyId: string) => Promise<void>
   onDispatch: (id: string, dispatched: boolean) => Promise<void>
   onAutoApplyPause: (id: string, paused: boolean) => Promise<void>
+  onResolve: (id: string) => Promise<void>
+  onMarkRead: (comment: Comment) => Promise<void>
   onDelete: (id: string) => Promise<void>
   showWhitespace: boolean
   onToggleShowWhitespace: () => void
@@ -2007,6 +2038,8 @@ const FileDiffSection = memo(function FileDiffSection({
               onDeleteReply={onDeleteReply}
               onDispatch={onDispatch}
               onAutoApplyPause={onAutoApplyPause}
+              onResolve={onResolve}
+              onMarkRead={onMarkRead}
               onDelete={onDelete}
               dispatchingCommentIds={dispatchingCommentIds}
               className="file-level"
@@ -2175,6 +2208,8 @@ const FileDiffSection = memo(function FileDiffSection({
                         onDeleteReply={onDeleteReply}
                         onDispatch={onDispatch}
                         onAutoApplyPause={onAutoApplyPause}
+                        onResolve={onResolve}
+                        onMarkRead={onMarkRead}
                         onDelete={onDelete}
                         onHoverChange={setHoveredCommentId}
                         dispatchingCommentIds={dispatchingCommentIds}
@@ -2612,6 +2647,25 @@ export function CommitReview({
     return map
   }, [comments, commit.sha])
 
+  const unreadCommentPaths = useMemo(() => {
+    const paths = new Set<string>()
+    for (const c of comments) {
+      if (c.commitSha !== commit.sha) continue
+      if (c.kind !== 'line' && c.kind !== 'file') continue
+      if (hasUnreadAgentReply(c)) {
+        paths.add(c.path)
+      }
+    }
+    return paths
+  }, [comments, commit.sha])
+
+  const commitHasUnread = useMemo(
+    () => comments.some((c) => c.commitSha === commit.sha && hasUnreadAgentReply(c)),
+    [comments, commit.sha],
+  )
+
+  const markingReadIdsRef = useRef<Set<string>>(new Set())
+
   const commentsByFile = useMemo(() => {
     const map = new Map<string, string[]>()
     for (const file of viewFiles) {
@@ -2717,6 +2771,10 @@ export function CommitReview({
     setActivePath(path)
     setActiveCommentId(firstId)
     setFocusCommentRequest((n) => n + 1)
+    const target = comments.find((c) => c.id === firstId)
+    if (target) {
+      void onMarkRead(target)
+    }
     window.setTimeout(() => {
       if (scrollingToRef.current === path) scrollingToRef.current = null
     }, 1000)
@@ -2834,6 +2892,8 @@ export function CommitReview({
     onDeleteReply,
     onDispatch,
     onAutoApplyPause,
+    onResolve,
+    onMarkRead,
     onDelete,
     onToggleShowWhitespace: toggleShowWhitespace,
     onChangeDiffStrategy: changeDiffStrategy,
@@ -3011,6 +3071,34 @@ export function CommitReview({
     }
   }
 
+  async function onResolve(id: string) {
+    setBusy(true)
+    setError(null)
+    try {
+      const file = await setCommentResolved(id, true)
+      onReviewFileChange(file)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to resolve comment')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onMarkRead(comment: Comment) {
+    if (busy) return
+    if (!hasUnreadAgentReply(comment)) return
+    if (markingReadIdsRef.current.has(comment.id)) return
+    markingReadIdsRef.current.add(comment.id)
+    try {
+      const file = await updateComment(comment.id, { lastReadAt: new Date().toISOString() })
+      onReviewFileChange(file)
+    } catch {
+      /* ignore background read-receipt errors */
+    } finally {
+      markingReadIdsRef.current.delete(comment.id)
+    }
+  }
+
   async function onDelete(id: string) {
     setBusy(true)
     setError(null)
@@ -3117,6 +3205,7 @@ export function CommitReview({
             <CommentCount
               count={commentCount || resolvedCommentCount}
               resolved={commentCount === 0}
+              hasUnread={commitHasUnread}
             />
           </p>
         </div>
@@ -3205,6 +3294,8 @@ export function CommitReview({
                   onDeleteReply={onDeleteReply}
                   onDispatch={onDispatch}
                   onAutoApplyPause={onAutoApplyPause}
+                  onResolve={onResolve}
+                  onMarkRead={onMarkRead}
                   onDelete={onDelete}
                   dispatchingCommentIds={dispatchingCommentIds}
                 />
@@ -3278,6 +3369,7 @@ export function CommitReview({
                     activePath={activePath || undefined}
                     commentCounts={commentCounts}
                     resolvedCommentCounts={resolvedCommentCounts}
+                    unreadCommentPaths={unreadCommentPaths}
                     overflowHoverPath={nameHover?.path ?? null}
                     onSelectFile={selectFile}
                     onJumpToFirstComment={jumpToFirstComment}
@@ -3290,6 +3382,7 @@ export function CommitReview({
                     activePath={activePath || undefined}
                     commentCounts={commentCounts}
                     resolvedCommentCounts={resolvedCommentCounts}
+                    unreadCommentPaths={unreadCommentPaths}
                     overflowHoverPath={nameHover?.path ?? null}
                     onSelectFile={selectFile}
                     onJumpToFirstComment={jumpToFirstComment}
@@ -3304,6 +3397,7 @@ export function CommitReview({
                     expanded={expandedDirs}
                     commentCounts={commentCounts}
                     resolvedCommentCounts={resolvedCommentCounts}
+                    unreadCommentPaths={unreadCommentPaths}
                     overflowHoverPath={nameHover?.path ?? null}
                     onToggleDir={toggleDir}
                     onSelectFile={selectFile}

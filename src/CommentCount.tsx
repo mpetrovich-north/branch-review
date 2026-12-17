@@ -7,6 +7,7 @@ export function CommentCount({
   className,
   reserveSpace = false,
   resolved = false,
+  hasUnread = false,
   onClick,
 }: {
   count: number;
@@ -14,11 +15,13 @@ export function CommentCount({
   className?: string;
   reserveSpace?: boolean;
   resolved?: boolean;
+  hasUnread?: boolean;
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const isEmpty = count === 0;
   if (isEmpty && !reserveSpace) return null;
 
+  const showUnread = hasUnread && !resolved && !isEmpty;
   const label = title ?? `${count} comment${count === 1 ? "" : "s"}`;
   const classes = [
     "comment-count",
@@ -28,6 +31,13 @@ export function CommentCount({
   ]
     .filter(Boolean)
     .join(" ");
+
+  const icon = (
+    <span className="comment-count-icon">
+      <CommentBubbleIcon solid />
+      {showUnread ? <span className="comment-count-unread-dot" aria-hidden="true" /> : null}
+    </span>
+  );
 
   if (onClick && !isEmpty) {
     const ariaLabel =
@@ -46,7 +56,7 @@ export function CommentCount({
         }}
       >
         <span className="comment-count-number">{count}</span>
-        <CommentBubbleIcon solid />
+        {icon}
       </button>
     );
   }
@@ -60,7 +70,7 @@ export function CommentCount({
       title={isEmpty ? undefined : label}
     >
       <span className="comment-count-number">{count}</span>
-      <CommentBubbleIcon solid />
+      {icon}
     </span>
   );
 }
