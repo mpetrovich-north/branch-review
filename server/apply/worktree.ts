@@ -1,5 +1,16 @@
 import { realpathSync } from 'node:fs'
-import { access, rm } from 'node:fs/promises'
+import {
+  access,
+  appendFile,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  stat,
+  symlink,
+} from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -11,6 +22,27 @@ const WORKTREE_DIR = 'auto-apply'
 const REVIEW_PUBLISH_DIR = 'review-publish'
 const PLAN_WORKTREE_DIR = 'plan'
 const PLAN_BRANCH = 'branch-review/plan'
+const NODE_MODULES_DIR = 'node_modules'
+
+const SKIPPED_SCAN_DIRS = new Set([
+  '.git',
+  '.branch-review',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.next',
+  '.svelte-kit',
+  '.turbo',
+  '.cache',
+  'dist',
+  'build',
+  'coverage',
+  'target',
+  '.terraform',
+])
 
 /** Path where the agent edits without touching the user's main checkout. */
 export function applyWorktreePath(repoPath: string): string {
@@ -41,12 +73,14 @@ export async function ensureApplyWorktree(repoPath: string, reviewBranch: string
   }
 
   if (exists && (await worktreeRegistered(root, worktreePath))) {
+    await linkWorktreeNodeModules(root, worktreePath)
     return worktreePath
   }
 
   await execFileAsync('git', ['worktree', 'add', '-B', 'branch-review/auto-apply', worktreePath, reviewBranch], {
     cwd: root,
   })
+  await linkWorktreeNodeModules(root, worktreePath)
 
   return worktreePath
 }
@@ -278,6 +312,7 @@ export async function ensurePlanWorktree(repoPath: string, reviewBranch: string)
     await execFileAsync('git', ['clean', '-fd'], { cwd: worktreePath })
     await execFileAsync('git', ['checkout', '-B', PLAN_BRANCH, reviewBranch], { cwd: worktreePath })
     await execFileAsync('git', ['reset', '--hard', reviewBranch], { cwd: worktreePath })
+    await linkWorktreeNodeModules(root, worktreePath)
     return worktreePath
   }
 
@@ -288,5 +323,180 @@ export async function ensurePlanWorktree(repoPath: string, reviewBranch: string)
   await execFileAsync('git', ['worktree', 'add', '-B', PLAN_BRANCH, worktreePath, reviewBranch], {
     cwd: root,
   })
+  await linkWorktreeNodeModules(root, worktreePath)
   return worktreePath
+}
+
+type TargetPathKind = 'missing' | 'linked' | 'occupied'
+
+/**
+ * Symlinks existing `node_modules` directories from `repoRoot` into `worktreePath`
+ * so pre-commit hooks and repo-local tools find installed packages without copying them.
+ * Keeps `git status` clean by excluding linked symlinks that `.gitignore` does not match.
+ */
+export async function linkWorktreeNodeModules(
+  repoRoot: string,
+  worktreePath: string,
+): Promise<string[]> {
+  const relativeDirs = await findNodeModulesDirs(repoRoot)
+  if (relativeDirs.length === 0) {
+    return []
+  }
+
+  const linkedPaths: string[] = []
+  for (const relativePath of relativeDirs) {
+    const segments = relativePath.split('/')
+    const sourcePath = path.join(repoRoot, ...segments)
+    const targetPath = path.join(worktreePath, ...segments)
+    const targetParent = path.dirname(targetPath)
+
+    const parentExists = await isExistingDirectory(targetParent)
+    if (!parentExists) {
+      continue
+    }
+
+    const kind = await inspectTargetPath(targetPath, sourcePath)
+    if (kind === 'occupied') {
+      continue
+    }
+
+    if (kind === 'missing') {
+      await symlink(sourcePath, targetPath, 'dir')
+    }
+    linkedPaths.push(relativePath)
+  }
+
+  if (linkedPaths.length > 0) {
+    await excludeUnignoredWorktreePaths(worktreePath, linkedPaths)
+  }
+
+  return linkedPaths
+}
+
+/** Discovers `node_modules` directories under `repoRoot` without descending into them or ignored tool folders. */
+async function findNodeModulesDirs(repoRoot: string): Promise<string[]> {
+  const results: string[] = []
+  await collectNodeModulesDirs(repoRoot, '', results)
+  return results
+}
+
+async function collectNodeModulesDirs(
+  currentDir: string,
+  parentRelative: string,
+  results: string[],
+): Promise<void> {
+  let entries
+  try {
+    entries = await readdir(currentDir, { withFileTypes: true })
+  } catch {
+    return
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue
+    }
+
+    const name = entry.name
+    const nextRelative = parentRelative ? `${parentRelative}/${name}` : name
+    if (name === NODE_MODULES_DIR) {
+      results.push(nextRelative)
+      continue
+    }
+
+    if (SKIPPED_SCAN_DIRS.has(name)) {
+      continue
+    }
+
+    const nextDir = path.join(currentDir, name)
+    await collectNodeModulesDirs(nextDir, nextRelative, results)
+  }
+}
+
+async function isExistingDirectory(dirPath: string): Promise<boolean> {
+  try {
+    const stats = await stat(dirPath)
+    const isDir = stats.isDirectory()
+    return isDir
+  } catch {
+    return false
+  }
+}
+
+async function inspectTargetPath(targetPath: string, sourcePath: string): Promise<TargetPathKind> {
+  let stats
+  try {
+    stats = await lstat(targetPath)
+  } catch {
+    return 'missing'
+  }
+
+  if (!stats.isSymbolicLink()) {
+    return 'occupied'
+  }
+
+  const linkTarget = await readlink(targetPath)
+  const targetDir = path.dirname(targetPath)
+  const resolvedTarget = path.resolve(targetDir, linkTarget)
+  const matchesSource = sameRepoPath(resolvedTarget, sourcePath)
+  if (matchesSource) {
+    return 'linked'
+  }
+
+  return 'occupied'
+}
+
+/** Adds anchored entries to `.git/info/exclude` for symlinks that `.gitignore` rules with trailing slashes do not ignore. */
+async function excludeUnignoredWorktreePaths(
+  worktreePath: string,
+  relativePaths: string[],
+): Promise<void> {
+  const unignoredPatterns: string[] = []
+  for (const relativePath of relativePaths) {
+    const ignored = await isPathIgnoredByGit(worktreePath, relativePath)
+    if (!ignored) {
+      unignoredPatterns.push(`/${relativePath}`)
+    }
+  }
+
+  if (unignoredPatterns.length === 0) {
+    return
+  }
+
+  const { stdout } = await execFileAsync('git', ['rev-parse', '--git-path', 'info/exclude'], {
+    cwd: worktreePath,
+  })
+  const trimmedPath = stdout.trim()
+  const excludePath = path.resolve(worktreePath, trimmedPath)
+  const current = await readFileIfExists(excludePath)
+  const currentLines = current.split(/\r?\n/).map((line) => line.trim())
+  const existing = new Set(currentLines)
+  const missing = unignoredPatterns.filter((pattern) => !existing.has(pattern))
+  if (missing.length === 0) {
+    return
+  }
+
+  const excludeDir = path.dirname(excludePath)
+  await mkdir(excludeDir, { recursive: true })
+  const prefix = current === '' || current.endsWith('\n') ? '' : '\n'
+  const block = `${prefix}${missing.join('\n')}\n`
+  await appendFile(excludePath, block, 'utf8')
+}
+
+async function isPathIgnoredByGit(worktreePath: string, relativePath: string): Promise<boolean> {
+  try {
+    await execFileAsync('git', ['check-ignore', '-q', relativePath], { cwd: worktreePath })
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function readFileIfExists(filePath: string): Promise<string> {
+  try {
+    const content = await readFile(filePath, 'utf8')
+    return content
+  } catch {
+    return ''
+  }
 }
