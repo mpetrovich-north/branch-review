@@ -1877,7 +1877,7 @@ pre,
   flex: 0 0 auto;
   width: 0.65rem;
   color: var(--muted);
-  font-size: 0.65rem;
+  font-size: 1rem;
   line-height: 1;
   text-align: center;
 }
