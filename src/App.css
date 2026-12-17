@@ -2128,6 +2128,7 @@ pre,
   border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
   box-shadow:
     0 0 0 1px var(--border),
+    0 0 0 1px var(--bg),
     0 calc(-1 * var(--radius-lg)) 0 1px var(--bg),
     var(--diff-file-header-shadow);
   font-family: var(--mono);
