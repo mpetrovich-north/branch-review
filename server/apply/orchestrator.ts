@@ -226,10 +226,13 @@ async function runOneApply(
         }
         current.replies = [...(current.replies ?? []), agentReply]
         current.agentReply = trimmed
-        current.resolved = true
-        current.resolvedAt = new Date().toISOString()
+        delete current.dispatched
+        delete current.dispatchedAt
         delete current.applyingAt
         delete current.applyError
+        delete current.autoApplyDueAt
+        delete current.autoApplyPaused
+        delete current.autoApplyPausedRemainingMs
       })
       return
     }
