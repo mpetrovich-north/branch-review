@@ -171,8 +171,8 @@ pre,
 
 .branch-controls .branch-fields {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) 1.85rem;
-  gap: 0.35rem 0.5rem;
+  grid-template-columns: max-content minmax(0, 1fr) 1.125rem;
+  gap: 0.35rem 0.35rem;
   align-items: center;
 }
 
@@ -180,7 +180,7 @@ pre,
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
-  column-gap: 0.5rem;
+  column-gap: 0.35rem;
   align-items: center;
   min-width: 0;
 }
@@ -1406,6 +1406,24 @@ pre,
   cursor: default;
 }
 
+.branch-fields .icon-button {
+  width: 1.125rem;
+  height: 1.5rem;
+  border-radius: var(--radius-sm);
+}
+
+.branch-fields .icon-button:hover:not(:disabled),
+.branch-fields .icon-button:focus-visible:not(:disabled) {
+  color: var(--text);
+  border-color: transparent;
+  background: transparent;
+}
+
+.branch-fields .icon-button:focus-visible:not(:disabled) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .branch-fields .icon-button[aria-busy='true'] svg {
   animation: branch-review-spin 0.9s linear infinite;
 }
@@ -1538,7 +1556,7 @@ pre,
 }
 
 .diff-layout {
-  --diff-file-header-pad-y: 0.55rem;
+  --diff-file-header-pad-y: 0.35rem;
   display: grid;
   grid-template-columns: var(--file-list-width, 240px) minmax(0, 1fr);
   gap: 0;
@@ -2075,7 +2093,7 @@ pre,
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
-  padding: var(--diff-file-header-pad-y, 0.55rem) 0.85rem;
+  padding: var(--diff-file-header-pad-y, 0.35rem) 0.85rem;
   padding-left: 0.75rem;
   border-top: 0;
   border-bottom: 0;
@@ -2126,7 +2144,7 @@ pre,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   font-weight: 400;
   color: var(--text);
   /* Ellipsis on the left; keep the filename (path end) visible. */
