@@ -18,7 +18,7 @@ export function buildCommitFilterTabs(
   const tabs: CommitFilterTab[] = [
     {
       value: 'all',
-      label: `${totalCount} All`,
+      label: `All ${totalCount}`,
       title: 'Show all commits',
       ariaLabel: `All, ${formatCommitCount(totalCount)}`,
     },

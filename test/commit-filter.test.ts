@@ -227,7 +227,7 @@ describe('buildCommitFilterTabs', () => {
     assert.deepEqual(tabs, [
       {
         value: 'all',
-        label: '5 All',
+        label: 'All 5',
         title: 'Show all commits',
         ariaLabel: 'All, 5 commits',
       },
@@ -243,7 +243,7 @@ describe('buildCommitFilterTabs', () => {
   it('when a count is one then uses singular commit in aria labels', () => {
     const tabs = buildCommitFilterTabs(1, 1)
 
-    assert.equal(tabs[0]?.label, '1 All')
+    assert.equal(tabs[0]?.label, 'All 1')
     assert.equal(tabs[0]?.ariaLabel, 'All, 1 commit')
     assert.equal(tabs[1]?.label, '1 Unreviewed')
     assert.equal(tabs[1]?.ariaLabel, 'Unreviewed, 1 commit')
