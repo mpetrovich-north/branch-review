@@ -20,25 +20,46 @@ import {
 } from '../review-store.js'
 import type { Comment, CommentsFile, MessageEdit, ReviewConfig } from '../schema.js'
 import { withRepoApplyLock } from './orchestrator.js'
-import { planOpenComments } from './planner.js'
-import { reanchorLineCommentsOnCommits } from './reanchor-line-comments.js'
 import {
-  isReviewPublishGitCwd,
-  publishDetachedBranchRef,
-  resolveReviewBranchGitCwd,
-  syncWorktreeToBranch,
-} from './worktree.js'
+  applyPlanReportToCommentsFile,
+  openCommentsToApply,
+  publishRewrittenBranch,
+  runPlanInWorktree,
+  type WorktreePlanRun,
+} from './planner.js'
+import { reanchorLineCommentsOnCommits } from './reanchor-line-comments.js'
+import { ensurePlanWorktree } from './worktree.js'
 
 const execFileAsync = promisify(execFile)
 
+const FIXUP_SUBJECT = /^fixup!\s+/
 const REVIEW_FIX_SUBJECT = /^fix\(review\):/i
 const COMMENT_ID_TRAILER = /Applies review comment ([0-9A-Z]+)/
+
+/** Raised when rebasing fix-up commits hits a conflict. Nothing was applied. */
+export class RebaseConflictError extends Error {
+  readonly status = 409
+}
+
+export function isGitFixupCommit(commit: Pick<CommitSummary, 'subject'>): boolean {
+  const isFixup = FIXUP_SUBJECT.test(commit.subject)
+  return isFixup
+}
 
 export function isReviewFixCommit(commit: CommitSummary): boolean {
   if (REVIEW_FIX_SUBJECT.test(commit.subject)) {
     return true
   }
-  return COMMENT_ID_TRAILER.test(commit.body)
+  const hasTrailer = COMMENT_ID_TRAILER.test(commit.body)
+  return hasTrailer
+}
+
+export function isFoldableFixCommit(commit: CommitSummary): boolean {
+  if (isReviewFixCommit(commit)) {
+    return true
+  }
+  const isFixup = isGitFixupCommit(commit)
+  return isFixup
 }
 
 function escapeRebaseSubject(subject: string): string {
@@ -73,10 +94,75 @@ function commentTargetSha(
   return undefined
 }
 
+function resolveGitFixupTargetSha(
+  commits: CommitSummary[],
+  fixCommit: CommitSummary,
+  fixShaSet: Set<string>,
+): string | undefined {
+  const targetQuery = fixCommit.subject.replace(/^(?:fixup!\s+)+/, '').trim()
+  if (targetQuery === '') {
+    return undefined
+  }
+
+  const fixIndex = commits.findIndex((commit) => commit.sha === fixCommit.sha)
+  if (fixIndex <= 0) {
+    return undefined
+  }
+
+  const preceding = commits
+    .slice(0, fixIndex)
+    .filter((commit) => !fixShaSet.has(commit.sha))
+
+  for (let i = preceding.length - 1; i >= 0; i--) {
+    const candidate = preceding[i]!
+    if (candidate.subject === targetQuery) {
+      return candidate.sha
+    }
+  }
+
+  for (let i = preceding.length - 1; i >= 0; i--) {
+    const candidate = preceding[i]!
+    if (candidate.subject.startsWith(targetQuery)) {
+      return candidate.sha
+    }
+  }
+
+  if (/^[0-9a-f]{7,40}$/i.test(targetQuery)) {
+    const lowered = targetQuery.toLowerCase()
+    const shaMatches = preceding.filter((candidate) =>
+      candidate.sha.toLowerCase().startsWith(lowered),
+    )
+    if (shaMatches.length === 1) {
+      return shaMatches[0]!.sha
+    }
+  }
+
+  return undefined
+}
+
+function directFixTargetSha(
+  fix: CommitSummary,
+  commits: CommitSummary[],
+  fixShaSet: Set<string>,
+  byId: Map<string, Comment>,
+  byApplySha: Map<string, Comment>,
+  branchShas: Set<string>,
+): string | undefined {
+  if (isReviewFixCommit(fix)) {
+    const reviewTarget = commentTargetSha(fix, byId, byApplySha, branchShas)
+    return reviewTarget
+  }
+  if (isGitFixupCommit(fix)) {
+    const gitTarget = resolveGitFixupTargetSha(commits, fix, fixShaSet)
+    return gitTarget
+  }
+  return undefined
+}
+
 /**
- * Maps each review-fix commit sha to the non-fix branch commit it should
- * fold into. When a comment sits on another `fix(review):` commit, walks to
- * that fix's target so fold never aims at a commit that will be dropped.
+ * Maps each foldable fix commit sha (`fix(review):` or `fixup!`) to the non-fix
+ * branch commit it should fold into. Walks chained fix targets so fold never
+ * aims at a commit that will be dropped.
  */
 export function resolveReviewFixTargets(
   commits: CommitSummary[],
@@ -98,11 +184,11 @@ export function resolveReviewFixTargets(
   const targets = new Map<string, string>()
 
   for (const fix of fixCommits) {
-    let targetSha = commentTargetSha(fix, byId, byApplySha, branchShas)
+    let targetSha = directFixTargetSha(fix, commits, fixShaSet, byId, byApplySha, branchShas)
 
     if (!targetSha) {
       throw new Error(
-        `Could not find a branch commit to fold review fix ${fix.shortSha} into. ` +
+        `Could not find a branch commit to fold fixup commit ${fix.shortSha} ("${fix.subject}") into. ` +
           'Ensure the original commit is still on this branch.',
       )
     }
@@ -121,7 +207,14 @@ export function resolveReviewFixTargets(
           `Review fix ${fix.shortSha} targets missing fix commit ${targetSha.slice(0, 7)}.`,
         )
       }
-      const nestedTarget = commentTargetSha(nestedFix, byId, byApplySha, branchShas)
+      const nestedTarget = directFixTargetSha(
+        nestedFix,
+        commits,
+        fixShaSet,
+        byId,
+        byApplySha,
+        branchShas,
+      )
       if (!nestedTarget) {
         throw new Error(
           `Could not resolve fold target for nested review fix ${nestedFix.shortSha}.`,
@@ -142,6 +235,78 @@ export function resolveReviewFixTargets(
   }
 
   return targets
+}
+
+export type ApplyOrder = 'fixups-first' | 'comments-first'
+
+/**
+ * Decides whether fix-up commits should fold before open comments run, or after.
+ *
+ * - When an open comment sits directly on a fix-up commit, run comments first so
+ *   the agent sees that commit before it folds away.
+ * - When an open comment sits on a commit with a later fix-up that touches the
+ *   same path (or is a commit comment on that commit, or touches a path changed
+ *   by an earlier-targeted fix-up), fold fix-ups first so the agent works on the
+ *   updated code without a later fold conflict.
+ * - Otherwise run comments first.
+ */
+export function decideApplyOrder(input: {
+  commits: CommitSummary[]
+  fixCommits: CommitSummary[]
+  fixTargetBySha: Map<string, string>
+  fixPathsBySha: Map<string, string[]>
+  openComments: Comment[]
+}): ApplyOrder {
+  const fixCommitShas = new Set(input.fixCommits.map((commit) => commit.sha))
+  for (const comment of input.openComments) {
+    if (fixCommitShas.has(comment.commitSha)) {
+      return 'comments-first'
+    }
+  }
+
+  const commitIndex = indexBySha(input.commits)
+  const fixupsByTarget = new Map<string, CommitSummary[]>()
+  for (const fix of input.fixCommits) {
+    const targetSha = input.fixTargetBySha.get(fix.sha)
+    if (!targetSha) continue
+    const list = fixupsByTarget.get(targetSha) ?? []
+    list.push(fix)
+    fixupsByTarget.set(targetSha, list)
+  }
+
+  for (const comment of input.openComments) {
+    const laterFixups = fixupsByTarget.get(comment.commitSha) ?? []
+    if (laterFixups.length > 0) {
+      if (comment.kind === 'commit') {
+        return 'fixups-first'
+      }
+      const overlapsPath = laterFixups.some((fix) => {
+        const paths = input.fixPathsBySha.get(fix.sha) ?? []
+        return paths.includes(comment.path)
+      })
+      if (overlapsPath) {
+        return 'fixups-first'
+      }
+    }
+
+    if (comment.kind === 'line' || comment.kind === 'file') {
+      const commentCommitIdx = commitIndex.get(comment.commitSha)
+      if (commentCommitIdx === undefined) continue
+      const earlierOverlap = input.fixCommits.some((fix) => {
+        const targetSha = input.fixTargetBySha.get(fix.sha)
+        if (!targetSha) return false
+        const targetIdx = commitIndex.get(targetSha)
+        if (targetIdx === undefined || targetIdx >= commentCommitIdx) return false
+        const paths = input.fixPathsBySha.get(fix.sha) ?? []
+        return paths.includes(comment.path)
+      })
+      if (earlierOverlap) {
+        return 'fixups-first'
+      }
+    }
+  }
+
+  return 'comments-first'
 }
 
 export function commitHasMessageEdit(
@@ -687,7 +852,9 @@ export function buildShaRemapAfterFold(
       oldShas.push(commit.sha)
     }
   }
-  const afterShas = commitsAfter.filter((commit) => !isReviewFixCommit(commit)).map((c) => c.sha)
+  const afterShas = commitsAfter
+    .filter((commit) => !isFoldableFixCommit(commit))
+    .map((c) => c.sha)
   if (oldShas.length !== afterShas.length) {
     throw new Error(
       `Expected ${oldShas.length} commits after folding, found ${afterShas.length}.`,
@@ -822,12 +989,14 @@ async function runInteractiveRebase(
   } catch (error) {
     await execFileAsync('git', ['rebase', '--abort'], { cwd }).catch(() => {})
     const detail = error instanceof Error ? error.message : String(error)
-    throw new Error(`git rebase failed while applying review fixes.\n${detail}`)
+    throw new RebaseConflictError(
+      `Nothing was applied. Rebase conflicted while folding fixup commits.\n${detail}`,
+    )
   }
 }
 
 export type ApplyReviewFixesResult = {
-  /** `fix(review):` commits folded into their target commits. */
+  /** Fix-up (`fixup!` and `fix(review):`) commits folded into their target commits. */
   folded: number
   messagesApplied: number
   /** Open comments the agent applied (code change or history rewrite). */
@@ -836,7 +1005,7 @@ export type ApplyReviewFixesResult = {
   commentsAnswered: number
   /** True when the agent rewrote history (split, combine, reorder). */
   historyRewritten: boolean
-  /** Ref that keeps the branch tip from before the agent rewrite, or null. */
+  /** Ref that keeps the branch tip from before the rewrite, or null. */
   backupRef: string | null
   /** Message edits dropped because the agent rewrote their commit. */
   messageEditsDropped: number
@@ -850,18 +1019,32 @@ export type ApplyReviewFixesOptions = {
   env?: NodeJS.ProcessEnv
 }
 
+type FoldPassResult = {
+  commitsBefore: CommitSummary[]
+  commitsAfter: CommitSummary[]
+  fixCommitShas: Set<string>
+  remap: Map<string, string>
+  affectedTargetsAfterRemap: Set<string>
+  rewordedShasAfterRemap: string[]
+  foldedCount: number
+  messagesApplied: number
+}
+
 /**
- * The only operation that may rewrite history. It does three things in order:
- * 1. One agent run applies all open comments on a scratch branch. The review
- *    branch moves only when no comment conflicts and the checks pass.
- * 2. Each `fix(review):` commit folds into its target commit.
- * 3. Saved commit message edits are written.
+ * The only operation that may rewrite history. It runs in a scratch worktree and
+ * publishes the review branch only when every step succeeds with no conflicts:
+ * - Decides whether fix-up commits fold before or after open comments.
+ * - Auto-squashes `fixup!` commits and folds `fix(review):` commits.
+ * - Applies open comments in one agent run and writes edited commit messages.
  */
 export async function applyReviewFixes(
   repoPath: string,
   options: ApplyReviewFixesOptions = {},
 ): Promise<ApplyReviewFixesResult> {
-  return withRepoApplyLock(repoPath, () => applyReviewFixesLocked(repoPath, options))
+  const result = await withRepoApplyLock(repoPath, () =>
+    applyReviewFixesLocked(repoPath, options),
+  )
+  return result
 }
 
 async function applyReviewFixesLocked(
@@ -877,106 +1060,144 @@ async function applyReviewFixesLocked(
   const baseBranch = config.baseBranch
   const root = await getRepoRoot(repoPath)
 
-  const plan = await planOpenComments(repoPath, { env: options.env })
-  const planFields = {
-    commentsApplied: plan.applied,
-    commentsAnswered: plan.answered,
-    historyRewritten: plan.rewrote,
-    backupRef: plan.backupRef,
-    messageEditsDropped: plan.droppedMessageEdits,
-  }
-
-  const [commits, commentsFile] = await Promise.all([
+  const [commitsInitial, commentsFileInitial, oldTip, baseSha] = await Promise.all([
     listCommitsNotInBase(root, baseBranch, reviewBranch),
     readComments(repoPath, reviewBranch, baseBranch),
+    resolveCommitish(root, reviewBranch),
+    resolveForkPoint(root, baseBranch, reviewBranch),
   ])
 
-  const messageEdits = commentsFile.messageEdits ?? {}
-  const messageEditShas = Object.keys(messageEdits).filter((sha) =>
-    commitHasMessageEdit(messageEdits, sha),
-  )
+  const openComments = openCommentsToApply(commentsFileInitial.comments)
+  const fixCommitsInitial = commitsInitial.filter(isFoldableFixCommit)
+  const initialMessageEdits = commentsFileInitial.messageEdits ?? {}
+  const initialEditShas = messageEditShasOnBranch(commitsInitial, initialMessageEdits)
 
-  const fixCommits = commits.filter(isReviewFixCommit)
-  if (fixCommits.length === 0 && messageEditShas.length === 0) {
-    if (plan.handled === 0) {
-      throw Object.assign(
-        new Error(
-          'Nothing to apply. There are no open comments, no "fix(review):" commits, and no commit message edits.',
-        ),
-        { status: 400 },
-      )
-    }
-    await stampReviewTips(repoPath, config)
-    const tip = await resolveCommitish(root, reviewBranch)
-    return { folded: 0, messagesApplied: 0, ...planFields, headSha: tip }
-  }
-
-  const fixCommitShas = new Set(fixCommits.map((c) => c.sha))
-  const fixTargetBySha =
-    fixCommits.length > 0
-      ? resolveReviewFixTargets(commits, fixCommits, commentsFile.comments)
-      : new Map<string, string>()
-
-  const gitCwd = await resolveReviewBranchGitCwd(root, reviewBranch)
-  if (isReviewPublishGitCwd(root, gitCwd)) {
-    await syncWorktreeToBranch(gitCwd, reviewBranch, root)
-  }
-  const baseSha = await resolveForkPoint(gitCwd, baseBranch, reviewBranch)
-
-  // Auto-apply may change call sites in later commits while the comment sits on
-  // an earlier one. Split those fix commits per path so fixup does not conflict.
-  const split =
-    fixTargetBySha.size > 0
-      ? await splitFixupsForFold(gitCwd, commits, fixCommitShas, fixTargetBySha)
-      : {
-          rebaseFixShas: new Set<string>(),
-          rebaseFixTargets: new Map<string, string>(),
-          rebaseFixSubjects: new Map<string, string>(),
-        }
-
-  const { lines: todoLines, rewordMessages } = buildFixupRebaseTodo(
-    commits,
-    fixCommitShas,
-    split.rebaseFixTargets.size > 0 ? split.rebaseFixTargets : fixTargetBySha,
-    messageEdits,
-    split.rebaseFixSubjects,
-  )
-
-  await runInteractiveRebase(root, gitCwd, baseSha, todoLines, rewordMessages)
-  if (isReviewPublishGitCwd(root, gitCwd)) {
-    await publishDetachedBranchRef(gitCwd, reviewBranch)
-  }
-
-  const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: gitCwd })
-  const headSha = stdout.trim()
-
-  const commitsAfter = await listCommitsNotInBase(root, baseBranch, reviewBranch)
-  const remap = buildShaRemapAfterFold(commits, fixCommitShas, commitsAfter)
-
-  const rewrittenCommitShas = rewrittenCommitShasAfterRemap(commits, fixCommitShas, remap)
-
-  await mutateComments(repoPath, reviewBranch, baseBranch, (file) => {
-    remapCommentsFileAfterFold(file, remap, fixCommitShas)
-    pruneResolvedCommentsAfterHistoryRewrite(file, rewrittenCommitShas)
-    const rewordedBefore = commits
-      .filter((commit) => !fixCommitShas.has(commit.sha) && commitHasMessageEdit(messageEdits, commit.sha))
-      .map((commit) => commit.sha)
-    clearMessageEdits(
-      file,
-      rewordedBefore.map((sha) => remap.get(sha) ?? sha),
+  if (
+    openComments.length === 0 &&
+    fixCommitsInitial.length === 0 &&
+    initialEditShas.length === 0
+  ) {
+    throw Object.assign(
+      new Error(
+        'Nothing to apply. There are no open comments, no fixup commits, and no commit message edits.',
+      ),
+      { status: 400 },
     )
+  }
+
+  const worktree = await ensurePlanWorktree(root, reviewBranch)
+
+  let preFold: FoldPassResult | null = null
+  let planRun: WorktreePlanRun | null = null
+  let postFold: FoldPassResult | null = null
+
+  if (openComments.length === 0) {
+    postFold = await runFoldAndRewordInWorktree({
+      root,
+      worktree,
+      baseBranch,
+      baseSha,
+      commits: commitsInitial,
+      fixCommits: fixCommitsInitial,
+      comments: commentsFileInitial.comments,
+      messageEdits: initialMessageEdits,
+    })
+  } else {
+    let order: ApplyOrder = 'comments-first'
+    if (fixCommitsInitial.length > 0) {
+      const fixTargetBySha = resolveReviewFixTargets(
+        commitsInitial,
+        fixCommitsInitial,
+        commentsFileInitial.comments,
+      )
+      const fixPathsBySha = await collectFixPathsBySha(worktree, fixCommitsInitial)
+      order = decideApplyOrder({
+        commits: commitsInitial,
+        fixCommits: fixCommitsInitial,
+        fixTargetBySha,
+        fixPathsBySha,
+        openComments,
+      })
+    }
+
+    const workingFile = structuredClone(commentsFileInitial)
+    let commitsForAgent = commitsInitial
+
+    if (order === 'fixups-first' && fixCommitsInitial.length > 0) {
+      preFold = await runFoldAndRewordInWorktree({
+        root,
+        worktree,
+        baseBranch,
+        baseSha,
+        commits: commitsInitial,
+        fixCommits: fixCommitsInitial,
+        comments: workingFile.comments,
+        messageEdits: {},
+      })
+      applyFoldPassToCommentsFile(workingFile, preFold)
+      await reanchorCommentsInFile(worktree, preFold.affectedTargetsAfterRemap, workingFile)
+      commitsForAgent = preFold.commitsAfter
+    }
+
+    const openForAgent = openCommentsToApply(workingFile.comments)
+    planRun = await runPlanInWorktree({
+      repoPath,
+      worktree,
+      reviewBranch,
+      baseBranch,
+      baseSha,
+      commitsBefore: commitsForAgent,
+      openComments: openForAgent,
+      messageEdits: workingFile.messageEdits ?? {},
+      autoApplyDriver: config.autoApplyDriver,
+      autoApplyModel: config.autoApplyModel,
+      env: options.env,
+    })
+    applyPlanReportToCommentsFile(workingFile, planRun)
+
+    const commitsAfterAgent = planRun.commitsAfter
+    const remainingFixCommits = commitsAfterAgent.filter(isFoldableFixCommit)
+    const remainingEdits = workingFile.messageEdits ?? {}
+    const remainingEditShas = messageEditShasOnBranch(commitsAfterAgent, remainingEdits)
+
+    if (remainingFixCommits.length > 0 || remainingEditShas.length > 0) {
+      postFold = await runFoldAndRewordInWorktree({
+        root,
+        worktree,
+        baseBranch,
+        baseSha,
+        commits: commitsAfterAgent,
+        fixCommits: remainingFixCommits,
+        comments: workingFile.comments,
+        messageEdits: remainingEdits,
+      })
+    }
+  }
+
+  const finalTip = (await gitStdout(worktree, ['rev-parse', 'HEAD'])).trim()
+  let backupRef: string | null = null
+  if (finalTip !== oldTip) {
+    backupRef = await publishRewrittenBranch(root, reviewBranch, oldTip, finalTip)
+  }
+
+  let droppedMessageEdits = 0
+  await mutateComments(repoPath, reviewBranch, baseBranch, (file) => {
+    if (preFold) {
+      applyFoldPassToCommentsFile(file, preFold)
+    }
+    if (planRun) {
+      const planApplied = applyPlanReportToCommentsFile(file, planRun)
+      droppedMessageEdits = planApplied.droppedMessageEdits
+    }
+    if (postFold) {
+      applyFoldPassToCommentsFile(file, postFold)
+    }
   })
 
-  const foldTargets =
-    split.rebaseFixTargets.size > 0 ? split.rebaseFixTargets : fixTargetBySha
-  const affectedCommitShas = new Set<string>()
-  for (const targetSha of foldTargets.values()) {
-    affectedCommitShas.add(remap.get(targetSha) ?? targetSha)
-  }
-
-  if (affectedCommitShas.size > 0) {
+  const changedCommitShas = collectChangedCommitShas(preFold, planRun, postFold)
+  if (changedCommitShas.size > 0) {
     const current = await readComments(repoPath, reviewBranch, baseBranch)
-    const patches = await reanchorLineCommentsOnCommits(root, affectedCommitShas, current.comments)
+    const patches = await reanchorLineCommentsOnCommits(root, changedCommitShas, current.comments)
     if (patches.size > 0) {
       await mutateComments(repoPath, reviewBranch, baseBranch, (file) => {
         file.comments = file.comments.map((comment) => patches.get(comment.id) ?? comment)
@@ -986,12 +1207,204 @@ async function applyReviewFixesLocked(
 
   await stampReviewTips(repoPath, config)
 
-  return {
-    folded: fixCommits.length,
-    messagesApplied: rewordMessages.length,
-    ...planFields,
-    headSha,
+  const folded = (preFold?.foldedCount ?? 0) + (postFold?.foldedCount ?? 0)
+  const messagesApplied = (preFold?.messagesApplied ?? 0) + (postFold?.messagesApplied ?? 0)
+  const result: ApplyReviewFixesResult = {
+    folded,
+    messagesApplied,
+    commentsApplied: planRun?.applied ?? 0,
+    commentsAnswered: planRun?.answered ?? 0,
+    historyRewritten: planRun?.rewrote ?? false,
+    backupRef,
+    messageEditsDropped: droppedMessageEdits,
+    headSha: finalTip,
   }
+  return result
+}
+
+function messageEditShasOnBranch(
+  commits: CommitSummary[],
+  messageEdits: Record<string, MessageEdit>,
+): string[] {
+  const branchShas = new Set(commits.map((commit) => commit.sha))
+  const shas = Object.keys(messageEdits).filter(
+    (sha) => branchShas.has(sha) && commitHasMessageEdit(messageEdits, sha),
+  )
+  return shas
+}
+
+async function collectFixPathsBySha(
+  cwd: string,
+  fixCommits: CommitSummary[],
+): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>()
+  for (const fix of fixCommits) {
+    const paths = await listPathsChangedInCommit(cwd, fix.sha)
+    map.set(fix.sha, paths)
+  }
+  return map
+}
+
+async function runFoldAndRewordInWorktree(input: {
+  root: string
+  worktree: string
+  baseBranch: string
+  baseSha: string
+  commits: CommitSummary[]
+  fixCommits: CommitSummary[]
+  comments: Comment[]
+  messageEdits: Record<string, MessageEdit>
+}): Promise<FoldPassResult> {
+  const fixCommitShas = new Set(input.fixCommits.map((commit) => commit.sha))
+  const fixTargetBySha =
+    input.fixCommits.length > 0
+      ? resolveReviewFixTargets(input.commits, input.fixCommits, input.comments)
+      : new Map<string, string>()
+
+  const { combinedTargets, fixSubjects } = await buildCombinedFoldTargets(
+    input.worktree,
+    input.commits,
+    input.fixCommits,
+    fixCommitShas,
+    fixTargetBySha,
+  )
+
+  const { lines: todoLines, rewordMessages } = buildFixupRebaseTodo(
+    input.commits,
+    fixCommitShas,
+    combinedTargets,
+    input.messageEdits,
+    fixSubjects,
+  )
+
+  await runInteractiveRebase(input.root, input.worktree, input.baseSha, todoLines, rewordMessages)
+
+  const commitsAfter = await listCommitsNotInBase(input.worktree, input.baseBranch, 'HEAD')
+  const remap = buildShaRemapAfterFold(input.commits, fixCommitShas, commitsAfter)
+
+  const affectedTargetsAfterRemap = new Set<string>()
+  for (const targetSha of combinedTargets.values()) {
+    affectedTargetsAfterRemap.add(remap.get(targetSha) ?? targetSha)
+  }
+
+  const rewordedShasAfterRemap = input.commits
+    .filter(
+      (commit) =>
+        !fixCommitShas.has(commit.sha) && commitHasMessageEdit(input.messageEdits, commit.sha),
+    )
+    .map((commit) => remap.get(commit.sha) ?? commit.sha)
+
+  const result: FoldPassResult = {
+    commitsBefore: input.commits,
+    commitsAfter,
+    fixCommitShas,
+    remap,
+    affectedTargetsAfterRemap,
+    rewordedShasAfterRemap,
+    foldedCount: input.fixCommits.length,
+    messagesApplied: rewordMessages.length,
+  }
+  return result
+}
+
+async function buildCombinedFoldTargets(
+  cwd: string,
+  commits: CommitSummary[],
+  fixCommits: CommitSummary[],
+  fixCommitShas: Set<string>,
+  fixTargetBySha: Map<string, string>,
+): Promise<{
+  combinedTargets: Map<string, string>
+  fixSubjects: Map<string, string>
+}> {
+  const reviewFixTargets = new Map<string, string>()
+  const gitFixupTargets = new Map<string, string>()
+
+  for (const fix of fixCommits) {
+    const targetSha = fixTargetBySha.get(fix.sha)
+    if (!targetSha) continue
+    if (isReviewFixCommit(fix)) {
+      reviewFixTargets.set(fix.sha, targetSha)
+    } else {
+      gitFixupTargets.set(fix.sha, targetSha)
+    }
+  }
+
+  const split =
+    reviewFixTargets.size > 0
+      ? await splitFixupsForFold(cwd, commits, fixCommitShas, reviewFixTargets)
+      : {
+          rebaseFixShas: new Set<string>(),
+          rebaseFixTargets: new Map<string, string>(),
+          rebaseFixSubjects: new Map<string, string>(),
+        }
+
+  const combinedTargets = new Map<string, string>()
+  for (const [fixSha, targetSha] of split.rebaseFixTargets) {
+    combinedTargets.set(fixSha, targetSha)
+  }
+  for (const [fixSha, targetSha] of gitFixupTargets) {
+    combinedTargets.set(fixSha, targetSha)
+  }
+
+  const result = { combinedTargets, fixSubjects: split.rebaseFixSubjects }
+  return result
+}
+
+function applyFoldPassToCommentsFile(file: CommentsFile, pass: FoldPassResult): void {
+  const rewritten = rewrittenCommitShasAfterRemap(
+    pass.commitsBefore,
+    pass.fixCommitShas,
+    pass.remap,
+  )
+  remapCommentsFileAfterFold(file, pass.remap, pass.fixCommitShas)
+  pruneResolvedCommentsAfterHistoryRewrite(file, rewritten)
+  if (pass.rewordedShasAfterRemap.length > 0) {
+    clearMessageEdits(file, pass.rewordedShasAfterRemap)
+  }
+}
+
+async function reanchorCommentsInFile(
+  cwd: string,
+  affectedShas: Set<string>,
+  file: CommentsFile,
+): Promise<void> {
+  if (affectedShas.size === 0) {
+    return
+  }
+  const patches = await reanchorLineCommentsOnCommits(cwd, affectedShas, file.comments)
+  if (patches.size > 0) {
+    file.comments = file.comments.map((comment) => patches.get(comment.id) ?? comment)
+  }
+}
+
+function collectChangedCommitShas(
+  preFold: FoldPassResult | null,
+  planRun: WorktreePlanRun | null,
+  postFold: FoldPassResult | null,
+): Set<string> {
+  const shas = new Set<string>()
+  if (planRun?.mapping) {
+    for (const [oldSha, nextSha] of planRun.mapping.map) {
+      if (oldSha !== nextSha) {
+        const finalSha = postFold?.remap.get(nextSha) ?? nextSha
+        shas.add(finalSha)
+      }
+    }
+  }
+  if (preFold) {
+    for (const targetSha of preFold.affectedTargetsAfterRemap) {
+      const afterAgent = planRun?.mapping?.map.get(targetSha) ?? targetSha
+      const finalSha = postFold?.remap.get(afterAgent) ?? afterAgent
+      shas.add(finalSha)
+    }
+  }
+  if (postFold) {
+    for (const targetSha of postFold.affectedTargetsAfterRemap) {
+      shas.add(targetSha)
+    }
+  }
+  return shas
 }
 
 /**

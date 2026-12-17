@@ -340,4 +340,238 @@ describe('applyReviewFixes', () => {
       await rm(repoPath, { recursive: true, force: true })
     }
   })
+
+  test('when the only change is a git fixup commit then it auto-squashes without running the agent', async () => {
+    const fixture = await createFixtureRepo()
+    try {
+      await configure(fixture)
+      await git(fixture.repoPath, ['checkout', '--quiet', 'feat/sum'])
+      await writeFile(path.join(fixture.repoPath, 'extra.txt'), 'from fixup\n', 'utf8')
+      await git(fixture.repoPath, ['add', 'extra.txt'])
+      await git(fixture.repoPath, [
+        'commit',
+        '--quiet',
+        '-m',
+        'fixup! Sum item values instead of counting',
+      ])
+
+      const env = agentEnv('no-report')
+      const result = await applyReviewFixes(fixture.repoPath, { env })
+
+      const subjects = await commitSubjects(fixture)
+      const content = await git(fixture.repoPath, ['show', 'feat/sum:extra.txt'])
+      assert.deepEqual(subjects, ['Sum item values instead of counting'])
+      assert.equal(result.folded, 1)
+      assert.equal(result.commentsApplied, 0)
+      assert.equal(result.historyRewritten, false)
+      assert.match(content, /from fixup/)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  test('when an open comment and a later fixup commit touch the same file then fixup folds first and the comment applies cleanly', async () => {
+    const fixture = await createFixtureRepo()
+    try {
+      await configure(fixture)
+      const commentFile = await addComment(fixture.repoPath, 'feat/sum', 'main', {
+        kind: 'line',
+        commitSha: fixture.reviewSha,
+        path: 'calc.js',
+        line: 1,
+        lineType: 'added',
+        body: 'Append comment marker to calc.js',
+      })
+      const commentId = commentFile.comments.at(-1)!.id
+
+      await git(fixture.repoPath, ['checkout', '--quiet', 'feat/sum'])
+      const existingCalc = await git(fixture.repoPath, ['show', 'feat/sum:calc.js'])
+      await writeFile(
+        path.join(fixture.repoPath, 'calc.js'),
+        `${existingCalc}// from-fixup\n`,
+        'utf8',
+      )
+      await git(fixture.repoPath, ['add', 'calc.js'])
+      await git(fixture.repoPath, [
+        'commit',
+        '--quiet',
+        '-m',
+        'fixup! Sum item values instead of counting',
+      ])
+
+      const env = agentEnv('append-comment-marker')
+      const result = await applyReviewFixes(fixture.repoPath, { env })
+
+      const subjects = await commitSubjects(fixture)
+      const finalCalc = await git(fixture.repoPath, ['show', 'feat/sum:calc.js'])
+      const updatedFile = await readComments(fixture.repoPath, 'feat/sum', 'main')
+      const comment = updatedFile.comments.find((entry) => entry.id === commentId)
+      assert.deepEqual(subjects, ['Sum item values instead of counting'])
+      assert.equal(result.folded, 1)
+      assert.equal(result.commentsApplied, 1)
+      assert.match(finalCalc, /\/\/ from-fixup/)
+      assert.match(finalCalc, /\/\/ comment-applied/)
+      assert.equal(comment, undefined)
+    } finally {
+      await fixture.cleanup()
+    }
+  })
+
+  test('when an open comment and a later fixup commit touch different files then the comment applies first and the fixup folds after', async () => {
+    const repoPath = await mkdtemp(path.join(tmpdir(), 'branch-review-disjoint-'))
+    try {
+      await git(repoPath, ['init', '--quiet', '--initial-branch=main'])
+      await writeFile(path.join(repoPath, 'base.txt'), 'base\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'base'])
+
+      await git(repoPath, ['checkout', '--quiet', '-b', 'feat/pair'])
+      await writeFile(path.join(repoPath, 'alpha.txt'), 'alpha-v1\n', 'utf8')
+      await writeFile(path.join(repoPath, 'beta.txt'), 'beta-v1\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'feat: add pair'])
+      const firstSha = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      await writeFile(path.join(repoPath, 'beta.txt'), 'beta-v2\n', 'utf8')
+      await git(repoPath, ['add', 'beta.txt'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'fixup! feat: add pair'])
+
+      await writeConfig(repoPath, {
+        baseBranch: 'main',
+        reviewBranch: 'feat/pair',
+        autoApplyDriver: 'cursor',
+      })
+      await addComment(repoPath, 'feat/pair', 'main', {
+        kind: 'line',
+        commitSha: firstSha,
+        path: 'alpha.txt',
+        line: 1,
+        lineType: 'added',
+        body: 'Update alpha.txt',
+      })
+
+      const env = agentEnv('edit-first-commit-alpha')
+      const result = await applyReviewFixes(repoPath, { env })
+
+      const subjects = (
+        await git(repoPath, ['log', '--reverse', '--format=%s', 'main..feat/pair'])
+      )
+        .trim()
+        .split('\n')
+      const alphaContent = await git(repoPath, ['show', 'feat/pair:alpha.txt'])
+      const betaContent = await git(repoPath, ['show', 'feat/pair:beta.txt'])
+      assert.deepEqual(subjects, ['feat: add pair'])
+      assert.equal(result.folded, 1)
+      assert.equal(result.commentsApplied, 1)
+      assert.match(alphaContent, /comment-fix/)
+      assert.match(betaContent, /beta-v2/)
+    } finally {
+      await rm(repoPath, { recursive: true, force: true })
+    }
+  })
+
+  test('when a git fixup commit conflicts during rebase then nothing is applied and the review branch stays at its original tip', async () => {
+    const repoPath = await mkdtemp(path.join(tmpdir(), 'branch-review-fixup-conflict-'))
+    try {
+      await git(repoPath, ['init', '--quiet', '--initial-branch=main'])
+      await writeFile(path.join(repoPath, 'shared.txt'), 'line-0\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'base'])
+
+      await git(repoPath, ['checkout', '--quiet', '-b', 'feat/conflict'])
+      await writeFile(path.join(repoPath, 'shared.txt'), 'line-1\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'feat: first edit'])
+
+      await writeFile(path.join(repoPath, 'shared.txt'), 'line-2\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'feat: second edit'])
+
+      await writeFile(path.join(repoPath, 'shared.txt'), 'line-3\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'fixup! feat: first edit'])
+      const tipBefore = (await git(repoPath, ['rev-parse', 'feat/conflict'])).trim()
+
+      await writeConfig(repoPath, {
+        baseBranch: 'main',
+        reviewBranch: 'feat/conflict',
+        autoApplyDriver: 'cursor',
+      })
+
+      const env = agentEnv('no-report')
+      await assert.rejects(
+        () => applyReviewFixes(repoPath, { env }),
+        (error: Error & { status?: number }) => {
+          assert.match(error.message, /Nothing was applied/)
+          assert.equal(error.status, 409)
+          return true
+        },
+      )
+
+      const tipAfter = (await git(repoPath, ['rev-parse', 'feat/conflict'])).trim()
+      assert.equal(tipAfter, tipBefore)
+    } finally {
+      await rm(repoPath, { recursive: true, force: true })
+    }
+  })
+
+  test('when an open comment applies but a later fixup commit conflicts during fold then nothing is applied and the comment stays open', async () => {
+    const repoPath = await mkdtemp(path.join(tmpdir(), 'branch-review-postfold-conflict-'))
+    try {
+      await git(repoPath, ['init', '--quiet', '--initial-branch=main'])
+      await writeFile(path.join(repoPath, 'shared.txt'), 'line-0\n', 'utf8')
+      await writeFile(path.join(repoPath, 'other.txt'), 'other-0\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'base'])
+
+      await git(repoPath, ['checkout', '--quiet', '-b', 'feat/conflict-open'])
+      await writeFile(path.join(repoPath, 'shared.txt'), 'line-1\n', 'utf8')
+      await writeFile(path.join(repoPath, 'other.txt'), 'other-1\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'feat: first edit'])
+      const firstSha = (await git(repoPath, ['rev-parse', 'HEAD'])).trim()
+
+      await writeFile(path.join(repoPath, 'shared.txt'), 'line-2\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'feat: second edit'])
+
+      await writeFile(path.join(repoPath, 'shared.txt'), 'line-3\n', 'utf8')
+      await git(repoPath, ['add', '-A'])
+      await git(repoPath, ['commit', '--quiet', '-m', 'fixup! feat: first edit'])
+      const tipBefore = (await git(repoPath, ['rev-parse', 'feat/conflict-open'])).trim()
+
+      await writeConfig(repoPath, {
+        baseBranch: 'main',
+        reviewBranch: 'feat/conflict-open',
+        autoApplyDriver: 'cursor',
+      })
+      const created = await addComment(repoPath, 'feat/conflict-open', 'main', {
+        kind: 'line',
+        commitSha: firstSha,
+        path: 'other.txt',
+        line: 1,
+        lineType: 'added',
+        body: 'Check other.txt',
+      })
+      const commentId = created.comments.at(-1)!.id
+
+      const env = agentEnv('already-applied')
+      await assert.rejects(
+        () => applyReviewFixes(repoPath, { env }),
+        (error: Error & { status?: number }) => {
+          assert.match(error.message, /Nothing was applied/)
+          assert.equal(error.status, 409)
+          return true
+        },
+      )
+
+      const tipAfter = (await git(repoPath, ['rev-parse', 'feat/conflict-open'])).trim()
+      const fileAfter = await readComments(repoPath, 'feat/conflict-open', 'main')
+      const commentAfter = fileAfter.comments.find((entry) => entry.id === commentId)
+      assert.equal(tipAfter, tipBefore)
+      assert.equal(commentAfter?.resolved, undefined)
+    } finally {
+      await rm(repoPath, { recursive: true, force: true })
+    }
+  })
 })

@@ -6,6 +6,9 @@ import { describe, it } from 'node:test'
 import {
   buildFixupRebaseTodo,
   buildShaRemapAfterFold,
+  decideApplyOrder,
+  isFoldableFixCommit,
+  isGitFixupCommit,
   isReviewFixCommit,
   partitionFixPathsByTarget,
   pruneResolvedCommentsAfterHistoryRewrite,
@@ -439,5 +442,125 @@ describe('cleanup commits', () => {
       file.comments.map((comment) => comment.id),
       ['open', 'resolved-commit'],
     )
+  })
+
+  it('when commit subject starts with fixup! then isGitFixupCommit and isFoldableFixCommit return true', () => {
+    const fixup = commit('222', 'fixup! feat: add widget')
+    const normal = commit('111', 'feat: add widget')
+
+    assert.equal(isGitFixupCommit(fixup), true)
+    assert.equal(isFoldableFixCommit(fixup), true)
+    assert.equal(isGitFixupCommit(normal), false)
+    assert.equal(isFoldableFixCommit(normal), false)
+  })
+
+  it('when a git fixup commit matches an earlier commit subject then resolveReviewFixTargets maps it', () => {
+    const commits = [
+      commit('111', 'feat: add widget'),
+      commit('222', 'feat: add tests'),
+      commit('333', 'fixup! feat: add widget'),
+    ]
+    const fixes = [commits[2]!]
+
+    const targets = resolveReviewFixTargets(commits, fixes, [])
+
+    assert.equal(targets.get('333'), '111')
+  })
+
+  it('when a git fixup commit has no matching earlier commit then resolveReviewFixTargets throws', () => {
+    const commits = [
+      commit('111', 'feat: add widget'),
+      commit('222', 'fixup! feat: missing commit'),
+    ]
+    const fixes = [commits[1]!]
+
+    assert.throws(() => resolveReviewFixTargets(commits, fixes, []), /Could not find a branch commit/)
+  })
+
+  it('when an open comment and a later fixup touch the same file on the same commit then decideApplyOrder picks fixups-first', () => {
+    const commits = [
+      commit('111', 'feat: add calc'),
+      commit('222', 'fixup! feat: add calc'),
+    ]
+    const openComments: Comment[] = [
+      {
+        id: 'C1',
+        kind: 'line',
+        commitSha: '111',
+        path: 'calc.js',
+        line: 1,
+        lineType: 'added',
+        body: 'rename param',
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    ]
+
+    const order = decideApplyOrder({
+      commits,
+      fixCommits: [commits[1]!],
+      fixTargetBySha: new Map([['222', '111']]),
+      fixPathsBySha: new Map([['222', ['calc.js']]]),
+      openComments,
+    })
+
+    assert.equal(order, 'fixups-first')
+  })
+
+  it('when an open comment and a later fixup touch different files on the same commit then decideApplyOrder picks comments-first', () => {
+    const commits = [
+      commit('111', 'feat: add files'),
+      commit('222', 'fixup! feat: add files'),
+    ]
+    const openComments: Comment[] = [
+      {
+        id: 'C1',
+        kind: 'line',
+        commitSha: '111',
+        path: 'alpha.txt',
+        line: 1,
+        lineType: 'added',
+        body: 'update alpha',
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    ]
+
+    const order = decideApplyOrder({
+      commits,
+      fixCommits: [commits[1]!],
+      fixTargetBySha: new Map([['222', '111']]),
+      fixPathsBySha: new Map([['222', ['beta.txt']]]),
+      openComments,
+    })
+
+    assert.equal(order, 'comments-first')
+  })
+
+  it('when an open comment sits directly on a fixup commit then decideApplyOrder picks comments-first', () => {
+    const commits = [
+      commit('111', 'feat: add calc'),
+      commit('222', 'fixup! feat: add calc'),
+    ]
+    const openComments: Comment[] = [
+      {
+        id: 'C1',
+        kind: 'line',
+        commitSha: '222',
+        path: 'calc.js',
+        line: 1,
+        lineType: 'added',
+        body: 'tweak the fixup itself',
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    ]
+
+    const order = decideApplyOrder({
+      commits,
+      fixCommits: [commits[1]!],
+      fixTargetBySha: new Map([['222', '111']]),
+      fixPathsBySha: new Map([['222', ['calc.js']]]),
+      openComments,
+    })
+
+    assert.equal(order, 'comments-first')
   })
 })

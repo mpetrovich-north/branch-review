@@ -12,14 +12,14 @@ const PHRASE_ROTATE_INTERVAL_MS = 3000
 const APPLY_DRIVERS = ['cursor', 'claude'] as const
 
 const AUTO_APPLY_TOOLTIP =
-  'When this is on, a new comment is sent to the agent by itself after a short delay. The agent then changes your code to fix it. When this is off, a comment is sent only when you send it or click "Apply comments".'
+  'When this is on, a new comment is sent to the agent by itself after a short delay. The agent then changes your code to fix it. When this is off, a comment is sent only when you send it or click "Apply changes and fixes".'
 
 const APPLY_BUTTON_TITLE =
-  'Give every open comment to the apply agent (it may split, combine or reorder commits), fold each "fix(review):" commit into its target commit, apply edited commit subjects and bodies, and rewrite the review branch.'
+  'Apply open comments, auto-squash fixup and "fix(review):" commits into their target commits, apply edited commit messages, and rewrite the review branch.'
 
 export function ApplyControls({
   autoApply,
-  unresolvedCount,
+  hasChanges,
   applying,
   disabled,
   scopeKey,
@@ -32,7 +32,7 @@ export function ApplyControls({
   onChangeModel,
 }: {
   autoApply: boolean
-  unresolvedCount: number
+  hasChanges: boolean
   applying: boolean
   disabled: boolean
   scopeKey: string
@@ -63,7 +63,7 @@ export function ApplyControls({
     setLoadingTick(0)
   } else if (prevApplying !== applying) {
     setPrevApplying(applying)
-    if (prevApplying && !applying && unresolvedCount === 0) {
+    if (prevApplying && !applying && !hasChanges) {
       setAllApplied(true)
     } else if (applying) {
       setAllApplied(false)
@@ -71,11 +71,11 @@ export function ApplyControls({
     if (!applying) {
       setLoadingTick(0)
     }
-  } else if (allApplied && unresolvedCount > 0) {
+  } else if (allApplied && hasChanges) {
     setAllApplied(false)
   }
 
-  const state = buildApplyButtonState({ autoApply, unresolvedCount, applying, allApplied })
+  const state = buildApplyButtonState({ hasChanges, applying, allApplied })
   const buttonLabel = state.tone === 'busy' ? getApplyingLabel(loadingTick) : state.label
 
   useEffect(() => {

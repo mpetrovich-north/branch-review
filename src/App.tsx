@@ -45,7 +45,11 @@ import type {
   RepoInfo,
 } from './types'
 import { ApplyControls } from './ApplyControls'
-import { countCommentsToApply, hasApplyingComments } from './applyButtonState'
+import {
+  countCommentsToApply,
+  hasApplyingComments,
+  hasPendingChangesToApply,
+} from './applyButtonState'
 import { missingAgentMessage } from './agentLabels'
 import { isInternalReviewBranch } from './internal-branches'
 import { parseViewUrl, replaceViewUrl } from './viewUrl'
@@ -694,6 +698,7 @@ export default function App() {
   const ready = configIsReady(meta?.config ?? null)
   const autoApplyEnabled = meta?.config?.autoApply === true
   const commentsToApplyCount = countCommentsToApply(comments)
+  const hasChangesToApply = hasPendingChangesToApply({ comments, commits, messageEdits })
   const anyCommentApplying = hasApplyingComments(comments)
   const chosenDriver: ApplyDriver =
     meta?.config?.autoApplyDriver ?? applyDrivers?.suggested ?? 'cursor'
@@ -1022,12 +1027,12 @@ export default function App() {
     if (!ready || applyingReviewFixes) {
       return
     }
-    if (isDriverMissing(chosenDriver)) {
+    if (commentsToApplyCount > 0 && isDriverMissing(chosenDriver)) {
       window.alert(missingAgentMessage(chosenDriver))
       return
     }
     const confirmed = window.confirm(
-      'This will give every open comment to the apply agent in one run. The agent may split, combine or reorder commits to satisfy all of them. If two comments conflict, nothing is applied. Then it moves each "fix(review):" commit into the commit it applies to, applies edited commit messages, and rewrites the review branch. The old tip is saved under refs/branch-review/backup. This can take several minutes. Are you sure you want to do this?',
+      'This will apply all open comments, auto-squash fixup and "fix(review):" commits into their target commits, apply edited commit messages, and rewrite the review branch. If anything conflicts, nothing is applied. The old tip is saved under refs/branch-review/backup. This can take several minutes. Are you sure you want to do this?',
     )
     if (!confirmed) {
       return
@@ -1184,7 +1189,7 @@ export default function App() {
         </div>
         <ApplyControls
           autoApply={autoApplyEnabled}
-          unresolvedCount={commentsToApplyCount}
+          hasChanges={hasChangesToApply}
           applying={applyingReviewFixes || anyCommentApplying}
           disabled={!ready}
           scopeKey={`${repoPath}:${reviewDraft}`}

@@ -6,77 +6,139 @@ import {
   countCommentsToApply,
   getApplyingLabel,
   hasApplyingComments,
+  hasPendingChangesToApply,
+  isFixupCommit,
 } from '../src/applyButtonState.js'
-import type { Comment } from '../src/types.js'
+import type { Comment, CommitSummary, MessageEdit } from '../src/types.js'
 
 describe('buildApplyButtonState', () => {
-  it('when auto apply is on then the button is disabled and says Auto Applying Comments', () => {
-    const state = buildApplyButtonState({ autoApply: true, unresolvedCount: 3, applying: false })
+  it('when there are no changes to apply then the button is disabled and says No changes to apply', () => {
+    const state = buildApplyButtonState({ hasChanges: false, applying: false })
 
-    assert.deepEqual(state, { label: 'Auto Applying Comments', disabled: true, tone: 'idle' })
+    assert.deepEqual(state, { label: 'No changes to apply', disabled: true, tone: 'idle' })
   })
 
-  it('when auto apply is off and no comments are unresolved then the button is disabled and says No comments to apply', () => {
-    const state = buildApplyButtonState({ autoApply: false, unresolvedCount: 0, applying: false })
+  it('when there are changes to apply then the button is enabled and says Apply changes and fixes', () => {
+    const state = buildApplyButtonState({ hasChanges: true, applying: false })
 
-    assert.deepEqual(state, { label: 'No comments to apply', disabled: true, tone: 'idle' })
-  })
-
-  it('when auto apply is off and two comments are unresolved then the button is enabled and says Apply 2 comments', () => {
-    const state = buildApplyButtonState({ autoApply: false, unresolvedCount: 2, applying: false })
-
-    assert.deepEqual(state, { label: 'Apply 2 comments', disabled: false, tone: 'ready' })
-  })
-
-  it('when auto apply is off and one comment is unresolved then the label uses the singular', () => {
-    const state = buildApplyButtonState({ autoApply: false, unresolvedCount: 1, applying: false })
-
-    assert.equal(state.label, 'Apply 1 comment')
+    assert.deepEqual(state, { label: 'Apply changes and fixes', disabled: false, tone: 'ready' })
   })
 
   it('when an apply is running then the button is disabled and says Applying…', () => {
-    const state = buildApplyButtonState({ autoApply: false, unresolvedCount: 2, applying: true })
+    const state = buildApplyButtonState({ hasChanges: true, applying: true })
 
     assert.deepEqual(state, { label: 'Applying…', disabled: true, tone: 'busy' })
   })
 
-  it('when an apply is running and auto apply is on then the button still says Applying…', () => {
-    const state = buildApplyButtonState({ autoApply: true, unresolvedCount: 0, applying: true })
-
-    assert.equal(state.label, 'Applying…')
-  })
-
-  it('when all comments were applied and none remain then the button is disabled and says All comments applied', () => {
+  it('when all changes were applied and none remain then the button is disabled and says All changes applied', () => {
     const state = buildApplyButtonState({
-      autoApply: false,
-      unresolvedCount: 0,
+      hasChanges: false,
       applying: false,
       allApplied: true,
     })
 
-    assert.deepEqual(state, { label: 'All comments applied', disabled: true, tone: 'done' })
+    assert.deepEqual(state, { label: 'All changes applied', disabled: true, tone: 'done' })
   })
 
-  it('when all comments were applied and auto apply is on then the button still says All comments applied', () => {
+  it('when allApplied is true but a new change exists then the button returns to ready', () => {
     const state = buildApplyButtonState({
-      autoApply: true,
-      unresolvedCount: 0,
+      hasChanges: true,
       applying: false,
       allApplied: true,
     })
 
-    assert.deepEqual(state, { label: 'All comments applied', disabled: true, tone: 'done' })
+    assert.deepEqual(state, { label: 'Apply changes and fixes', disabled: false, tone: 'ready' })
+  })
+})
+
+describe('hasPendingChangesToApply', () => {
+  it('when there are no open comments, fixup commits, or message edits then returns false', () => {
+    const commits = [buildCommit({ sha: 'aaa', subject: 'feat: add widget' })]
+    const comments = [buildComment({ id: 'done', resolved: true })]
+    const messageEdits: Record<string, MessageEdit> = {}
+
+    const result = hasPendingChangesToApply({ comments, commits, messageEdits })
+
+    assert.equal(result, false)
   })
 
-  it('when allApplied is true but a new comment is open then the button returns to ready', () => {
-    const state = buildApplyButtonState({
-      autoApply: false,
-      unresolvedCount: 1,
-      applying: false,
-      allApplied: true,
+  it('when there is an open comment then returns true', () => {
+    const commits = [buildCommit({ sha: 'aaa', subject: 'feat: add widget' })]
+    const comments = [buildComment({ id: 'open' })]
+
+    const result = hasPendingChangesToApply({ comments, commits, messageEdits: {} })
+
+    assert.equal(result, true)
+  })
+
+  it('when there is a git fixup commit and no open comments then returns true', () => {
+    const commits = [
+      buildCommit({ sha: 'aaa', subject: 'feat: add widget' }),
+      buildCommit({ sha: 'bbb', subject: 'fixup! feat: add widget' }),
+    ]
+
+    const result = hasPendingChangesToApply({ comments: [], commits, messageEdits: {} })
+
+    assert.equal(result, true)
+  })
+
+  it('when there is a review fix commit and no open comments then returns true', () => {
+    const commits = [
+      buildCommit({ sha: 'aaa', subject: 'feat: add widget' }),
+      buildCommit({ sha: 'bbb', subject: 'fix(review): tighten check' }),
+    ]
+
+    const result = hasPendingChangesToApply({ comments: [], commits, messageEdits: {} })
+
+    assert.equal(result, true)
+  })
+
+  it('when there is a commit message edit on a branch commit then returns true', () => {
+    const commits = [buildCommit({ sha: 'aaa', subject: 'feat: add widget' })]
+    const messageEdits: Record<string, MessageEdit> = {
+      aaa: { subject: 'feat: add widget v2' },
+    }
+
+    const result = hasPendingChangesToApply({ comments: [], commits, messageEdits })
+
+    assert.equal(result, true)
+  })
+})
+
+describe('isFixupCommit', () => {
+  it('when subject starts with fixup! then returns true', () => {
+    const commit = buildCommit({ subject: 'fixup! feat: add widget' })
+
+    const result = isFixupCommit(commit)
+
+    assert.equal(result, true)
+  })
+
+  it('when subject starts with fix(review): then returns true', () => {
+    const commit = buildCommit({ subject: 'fix(review): rename variable' })
+
+    const result = isFixupCommit(commit)
+
+    assert.equal(result, true)
+  })
+
+  it('when body has the review comment trailer then returns true', () => {
+    const commit = buildCommit({
+      subject: 'tweak widget',
+      body: 'Applies review comment 01JABC1234',
     })
 
-    assert.deepEqual(state, { label: 'Apply 1 comment', disabled: false, tone: 'ready' })
+    const result = isFixupCommit(commit)
+
+    assert.equal(result, true)
+  })
+
+  it('when commit is a normal feature commit then returns false', () => {
+    const commit = buildCommit({ subject: 'feat: add widget', body: '' })
+
+    const result = isFixupCommit(commit)
+
+    assert.equal(result, false)
   })
 })
 
@@ -180,4 +242,16 @@ function buildComment(overrides: Partial<Comment>): Comment {
     ...overrides,
   } as Comment
   return comment
+}
+
+function buildCommit(
+  overrides: Partial<Pick<CommitSummary, 'sha' | 'subject' | 'body'>>,
+): Pick<CommitSummary, 'sha' | 'subject' | 'body'> {
+  const commit = {
+    sha: 'abc1234',
+    subject: 'feat: example',
+    body: '',
+    ...overrides,
+  }
+  return commit
 }

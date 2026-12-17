@@ -1,7 +1,7 @@
 // Stand-in for the agent that Apply comments runs. It is driven by FAKE_SCENARIO
 // so tests never depend on a real agent CLI. It runs inside the scratch worktree.
 import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 
 const prompt = process.env.BRANCH_REVIEW_PROMPT ?? ''
 const scenario = process.env.FAKE_SCENARIO ?? ''
@@ -54,6 +54,39 @@ if (scenario === 'split') {
   report({
     comments: allComments('applied', 'Already present at the tip.'),
     commits: [],
+  })
+} else if (scenario === 'append-comment-marker') {
+  // Appends a comment marker to calc.js on HEAD (assumes fixup already folded).
+  const current = readFileSync('calc.js', 'utf8')
+  writeFileSync('calc.js', `${current}// comment-applied\n`, 'utf8')
+  git('add', 'calc.js')
+  git('commit', '--quiet', '--amend', '--no-edit')
+  const nextSha = git('rev-parse', 'HEAD')
+  report({
+    comments: allComments('applied', 'Appended marker to calc.js.'),
+    commits: [{ old: oldSha, new: [nextSha] }],
+  })
+} else if (scenario === 'edit-first-commit-alpha') {
+  // Edits alpha.txt in HEAD~1 while keeping the fixup commit at HEAD.
+  const firstSha = git('rev-parse', 'HEAD~1')
+  const secondSha = git('rev-parse', 'HEAD')
+  const firstSubject = git('show', '-s', '--format=%s', firstSha)
+  git('checkout', '--quiet', firstSha)
+  const current = readFileSync('alpha.txt', 'utf8')
+  writeFileSync('alpha.txt', `${current}comment-fix\n`, 'utf8')
+  git('add', 'alpha.txt')
+  git('commit', '--quiet', '--amend', '-m', firstSubject)
+  const newFirst = git('rev-parse', 'HEAD')
+  git('cherry-pick', secondSha)
+  const newSecond = git('rev-parse', 'HEAD')
+  git('branch', '-f', 'branch-review/plan', newSecond)
+  git('checkout', '--quiet', 'branch-review/plan')
+  report({
+    comments: allComments('applied', 'Updated alpha.txt in first commit.'),
+    commits: [
+      { old: firstSha, new: [newFirst] },
+      { old: secondSha, new: [newSecond] },
+    ],
   })
 } else if (scenario === 'dirty') {
   writeFileSync('calc.js', 'changed and not committed\n')

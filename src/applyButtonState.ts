@@ -1,4 +1,5 @@
-import type { Comment } from './types.js'
+import { hasMessageEdit } from './comments.js'
+import type { Comment, CommitSummary, MessageEdit } from './types.js'
 
 export type ApplyButtonTone = 'ready' | 'idle' | 'busy' | 'done'
 
@@ -7,6 +8,10 @@ export type ApplyButtonState = {
   disabled: boolean
   tone: ApplyButtonTone
 }
+
+const FIXUP_SUBJECT = /^fixup!\s+/
+const REVIEW_FIX_SUBJECT = /^fix\(review\):/i
+const COMMENT_ID_TRAILER = /Applies review comment ([0-9A-Z]+)/
 
 export const APPLY_LOADING_PHRASES: readonly string[] = [
   'Reticulating splines…',
@@ -32,13 +37,11 @@ export function getApplyingLabel(
 }
 
 export function buildApplyButtonState({
-  autoApply,
-  unresolvedCount,
+  hasChanges,
   applying,
   allApplied = false,
 }: {
-  autoApply: boolean
-  unresolvedCount: number
+  hasChanges: boolean
   applying: boolean
   allApplied?: boolean
 }): ApplyButtonState {
@@ -46,40 +49,65 @@ export function buildApplyButtonState({
     const state: ApplyButtonState = { label: 'Applying…', disabled: true, tone: 'busy' }
     return state
   }
-  if (allApplied && unresolvedCount === 0) {
+  if (allApplied && !hasChanges) {
     const state: ApplyButtonState = {
-      label: 'All comments applied',
+      label: 'All changes applied',
       disabled: true,
       tone: 'done',
     }
     return state
   }
-  if (autoApply) {
+  if (!hasChanges) {
     const state: ApplyButtonState = {
-      label: 'Auto Applying Comments',
+      label: 'No changes to apply',
       disabled: true,
       tone: 'idle',
     }
     return state
   }
-  if (unresolvedCount === 0) {
-    const state: ApplyButtonState = {
-      label: 'No comments to apply',
-      disabled: true,
-      tone: 'idle',
-    }
-    return state
-  }
-  const noun = unresolvedCount === 1 ? 'comment' : 'comments'
   const state: ApplyButtonState = {
-    label: `Apply ${unresolvedCount} ${noun}`,
+    label: 'Apply changes and fixes',
     disabled: false,
     tone: 'ready',
   }
   return state
 }
 
-/** Matches openCommentsToApply on the server, so the label shows what the apply run takes. */
+/** True when there are open comments, fix-up commits, or commit message edits to apply. */
+export function hasPendingChangesToApply({
+  comments,
+  commits,
+  messageEdits,
+}: {
+  comments: Comment[]
+  commits: Pick<CommitSummary, 'sha' | 'subject' | 'body'>[]
+  messageEdits: Record<string, MessageEdit>
+}): boolean {
+  const openCount = countCommentsToApply(comments)
+  if (openCount > 0) {
+    return true
+  }
+  const hasFixup = commits.some(isFixupCommit)
+  if (hasFixup) {
+    return true
+  }
+  const hasEdits = commits.some((commit) => hasMessageEdit(messageEdits[commit.sha]))
+  return hasEdits
+}
+
+/** True when a commit is a git `fixup!` commit or a `fix(review):` commit to fold. */
+export function isFixupCommit(commit: Pick<CommitSummary, 'subject' | 'body'>): boolean {
+  if (FIXUP_SUBJECT.test(commit.subject)) {
+    return true
+  }
+  if (REVIEW_FIX_SUBJECT.test(commit.subject)) {
+    return true
+  }
+  const hasTrailer = COMMENT_ID_TRAILER.test(commit.body)
+  return hasTrailer
+}
+
+/** Matches openCommentsToApply on the server, so the button reflects what the apply run takes. */
 export function countCommentsToApply(comments: Comment[]): number {
   const open = comments.filter((comment) => comment.resolved !== true && !comment.applyingAt)
   return open.length
