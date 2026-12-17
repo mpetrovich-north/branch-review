@@ -914,9 +914,9 @@ pre,
   width: 1.85rem;
   height: 1.85rem;
   padding: 0;
-  border: 1px solid var(--border-strong);
+  border: 1px solid transparent;
   border-radius: var(--radius);
-  background: var(--surface-elevated);
+  background: transparent;
   color: var(--text-muted);
   cursor: pointer;
   flex-shrink: 0;
@@ -926,10 +926,11 @@ pre,
     color 120ms ease;
 }
 
-.commit-view-button:hover:not(:disabled) {
+.commit-view-button:hover:not(:disabled),
+.commit-view-button:focus-visible:not(:disabled) {
   color: var(--text);
-  border-color: var(--border-hover);
-  background: var(--surface-panel);
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .commit-view-button:disabled {
@@ -1375,9 +1376,9 @@ pre,
   width: 1.85rem;
   height: 1.85rem;
   padding: 0;
-  border: 1px solid var(--border-strong);
+  border: 1px solid transparent;
   border-radius: var(--radius);
-  background: var(--surface-elevated);
+  background: transparent;
   color: var(--text-muted);
   cursor: pointer;
   flex-shrink: 0;
@@ -1387,16 +1388,17 @@ pre,
     color 120ms ease;
 }
 
-.icon-button:hover {
+.icon-button:hover:not(:disabled),
+.icon-button:focus-visible:not(:disabled) {
   color: var(--text);
-  border-color: var(--border-hover);
-  background: var(--surface-panel);
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .icon-button[aria-expanded='true'] {
   color: var(--text);
-  border-color: var(--border-hover);
-  background: var(--surface-panel);
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .icon-button:disabled {
@@ -2085,16 +2087,6 @@ pre,
   font-family: var(--mono);
   font-size: 0.8rem;
   background: var(--surface-panel);
-}
-
-.diff-file-header .icon-button:not([aria-expanded='true']),
-.diff-file-header .commit-view-button {
-  background: var(--surface-elevated);
-}
-
-.diff-file-header .icon-button:hover:not(:disabled),
-.diff-file-header .commit-view-button:hover:not(:disabled) {
-  background: var(--surface);
 }
 
 .diff-file-actions {
