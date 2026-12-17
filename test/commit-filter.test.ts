@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   areAllCommitsReviewed,
+  buildCommitFilterTabs,
   countUnreviewed,
   filterCommits,
   parseCommitFilter,
@@ -216,5 +217,35 @@ describe('planBulkReviewToggle', () => {
     const plan = planBulkReviewToggle([], reviewed)
 
     assert.deepEqual(plan, { targetReviewed: true, shas: [] })
+  })
+})
+
+describe('buildCommitFilterTabs', () => {
+  it('when multiple commits exist then includes counts in both tab labels and aria labels', () => {
+    const tabs = buildCommitFilterTabs(5, 2)
+
+    assert.deepEqual(tabs, [
+      {
+        value: 'all',
+        label: '5 All',
+        title: 'Show all commits',
+        ariaLabel: 'All, 5 commits',
+      },
+      {
+        value: 'unreviewed',
+        label: '2 Unreviewed',
+        title: 'Show only unreviewed commits',
+        ariaLabel: 'Unreviewed, 2 commits',
+      },
+    ])
+  })
+
+  it('when a count is one then uses singular commit in aria labels', () => {
+    const tabs = buildCommitFilterTabs(1, 1)
+
+    assert.equal(tabs[0]?.label, '1 All')
+    assert.equal(tabs[0]?.ariaLabel, 'All, 1 commit')
+    assert.equal(tabs[1]?.label, '1 Unreviewed')
+    assert.equal(tabs[1]?.ariaLabel, 'Unreviewed, 1 commit')
   })
 })

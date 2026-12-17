@@ -35,7 +35,6 @@ import {
   removeComment,
   setCommentAutoApplyPaused,
   setCommentDispatched,
-  setCommentResolved,
   setReviewed,
   addCommentReply,
   deleteCommentReply,
@@ -75,7 +74,6 @@ import {
   CaretLeftIcon,
   CaretRightIcon,
   ClockIcon,
-  CheckIcon,
   CollapseAllIcon,
   CommentBubbleIcon,
   EditIcon,
@@ -889,7 +887,6 @@ function EditableComment({
   onReply,
   onEditReply,
   onDeleteReply,
-  onResolve,
   onDispatch,
   onAutoApplyPause,
   onDelete,
@@ -905,7 +902,6 @@ function EditableComment({
   onReply: (id: string, body: string) => Promise<void>
   onEditReply: (commentId: string, replyId: string, body: string) => Promise<void>
   onDeleteReply: (commentId: string, replyId: string) => Promise<void>
-  onResolve: (id: string, resolved: boolean) => Promise<void>
   onDispatch: (id: string, dispatched: boolean) => Promise<void>
   onAutoApplyPause: (id: string, paused: boolean) => Promise<void>
   onDelete: (id: string) => Promise<void>
@@ -1238,14 +1234,13 @@ function EditableComment({
                 {resolved ? null : (
                   <button
                     type="button"
-                    className="btn ghost comment-delete-btn"
+                    className="comment-icon-btn comment-delete-btn"
                     title="Delete comment"
                     aria-label="Delete comment"
                     disabled={busy}
                     onClick={() => void onDelete(comment.id)}
                   >
                     <TrashIcon />
-                    Delete
                   </button>
                 )}
                 {editing ? (
@@ -1269,19 +1264,6 @@ function EditableComment({
                   </>
                 ) : (
                   <>
-                    {resolved ? null : (
-                      <button
-                        type="button"
-                        className="btn ghost comment-resolve-btn"
-                        title="Resolve comment"
-                        aria-label="Resolve comment"
-                        disabled={busy || editing}
-                        onClick={() => void onResolve(comment.id, true)}
-                      >
-                        <CheckIcon />
-                        Resolve
-                      </button>
-                    )}
                     {resolved ? null : applyingActive && applyingReplyId === null ? (
                       <button
                         type="button"
@@ -1651,7 +1633,6 @@ const FileDiffSection = memo(function FileDiffSection({
   onReply,
   onEditReply,
   onDeleteReply,
-  onResolve,
   onDispatch,
   onAutoApplyPause,
   onDelete,
@@ -1689,7 +1670,6 @@ const FileDiffSection = memo(function FileDiffSection({
   onReply: (id: string, body: string) => Promise<void>
   onEditReply: (commentId: string, replyId: string, body: string) => Promise<void>
   onDeleteReply: (commentId: string, replyId: string) => Promise<void>
-  onResolve: (id: string, resolved: boolean) => Promise<void>
   onDispatch: (id: string, dispatched: boolean) => Promise<void>
   onAutoApplyPause: (id: string, paused: boolean) => Promise<void>
   onDelete: (id: string) => Promise<void>
@@ -2025,7 +2005,6 @@ const FileDiffSection = memo(function FileDiffSection({
               onReply={onReply}
               onEditReply={onEditReply}
               onDeleteReply={onDeleteReply}
-              onResolve={onResolve}
               onDispatch={onDispatch}
               onAutoApplyPause={onAutoApplyPause}
               onDelete={onDelete}
@@ -2194,7 +2173,6 @@ const FileDiffSection = memo(function FileDiffSection({
                         onReply={onReply}
                         onEditReply={onEditReply}
                         onDeleteReply={onDeleteReply}
-                        onResolve={onResolve}
                         onDispatch={onDispatch}
                         onAutoApplyPause={onAutoApplyPause}
                         onDelete={onDelete}
@@ -2854,7 +2832,6 @@ export function CommitReview({
     onReply,
     onEditReply,
     onDeleteReply,
-    onResolve,
     onDispatch,
     onAutoApplyPause,
     onDelete,
@@ -2997,19 +2974,6 @@ export function CommitReview({
       onReviewFileChange(file)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to delete reply')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function onResolve(id: string, resolved: boolean) {
-    setBusy(true)
-    setError(null)
-    try {
-      const file = await setCommentResolved(id, resolved)
-      onReviewFileChange(file)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to update comment')
     } finally {
       setBusy(false)
     }
@@ -3239,7 +3203,6 @@ export function CommitReview({
                   onReply={onReply}
                   onEditReply={onEditReply}
                   onDeleteReply={onDeleteReply}
-                  onResolve={onResolve}
                   onDispatch={onDispatch}
                   onAutoApplyPause={onAutoApplyPause}
                   onDelete={onDelete}

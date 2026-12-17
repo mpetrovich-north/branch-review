@@ -104,7 +104,7 @@ describe('EditableComment click away', () => {
     await beginCommentEdit(view)
 
     await typeInto(getCommentTextarea(view), 'changed')
-    await pressButton(getButton(view, 'Delete'))
+    await pressButton(getButton(view, 'Delete comment'))
 
     const methods = view.requests.map((request) => request.method)
     assert.deepEqual(methods, ['DELETE'])
@@ -374,13 +374,19 @@ describe('EditableComment resolved state', () => {
     assert.deepEqual(view.requests[0].body, { body: 'Follow-up question' })
   })
 
-  it('when an unresolved comment is rendered then shows the Resolve button', async () => {
+  it('when an unresolved comment is rendered then hides Resolve and renders Delete as an icon button', async () => {
     const view = await renderReview({ comments: [buildComment({ body: 'original' })] })
 
     const resolveButton = view.container.querySelector<HTMLButtonElement>('.comment-resolve-btn')
+    const deleteButton = view.container.querySelector<HTMLButtonElement>('.comment-delete-btn')
 
-    assert.ok(resolveButton)
-    assert.equal(resolveButton.textContent?.trim(), 'Resolve')
+    assert.equal(resolveButton, null)
+    assert.ok(deleteButton)
+    assert.equal(deleteButton.getAttribute('aria-label'), 'Delete comment')
+    assert.equal(deleteButton.getAttribute('title'), 'Delete comment')
+    assert.equal(deleteButton.textContent?.trim(), '')
+    assert.equal(deleteButton.classList.contains('btn'), false)
+    assert.equal(deleteButton.classList.contains('comment-icon-btn'), true)
   })
 })
 

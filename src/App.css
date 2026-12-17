@@ -601,8 +601,9 @@ pre,
 
 .commit-list-tab {
   position: relative;
+  min-width: 4rem;
   margin: 0;
-  padding: 0.45rem 0 0.5rem;
+  padding: 0.45rem 0.35rem 0.5rem;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -611,6 +612,7 @@ pre,
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   line-height: 1.25;
+  text-align: center;
   white-space: nowrap;
   cursor: pointer;
   transition: color 120ms ease;
@@ -3053,13 +3055,25 @@ pre,
   justify-content: center;
 }
 
-.comment-footer .comment-delete-btn,
+.comment-footer .comment-delete-btn {
+  margin-right: auto;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+}
+
+.comment-footer .comment-delete-btn:hover:not(:disabled) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
 .draft-actions .comment-delete-btn {
   margin-right: auto;
   color: var(--danger);
 }
 
-.comment-footer .comment-delete-btn:hover:not(:disabled),
 .draft-actions .comment-delete-btn:hover:not(:disabled) {
   color: var(--danger);
   border-color: var(--danger);

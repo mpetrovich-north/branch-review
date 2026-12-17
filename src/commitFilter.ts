@@ -2,7 +2,39 @@ import type { CommitSummary, DiffStatCounts } from './types'
 
 export type CommitFilter = 'all' | 'unreviewed'
 
+export type CommitFilterTab = {
+  value: CommitFilter
+  label: string
+  title: string
+  ariaLabel: string
+}
+
 export const DEFAULT_COMMIT_FILTER: CommitFilter = 'all'
+
+export function buildCommitFilterTabs(
+  totalCount: number,
+  unreviewedCount: number,
+): CommitFilterTab[] {
+  const tabs: CommitFilterTab[] = [
+    {
+      value: 'all',
+      label: `${totalCount} All`,
+      title: 'Show all commits',
+      ariaLabel: `All, ${formatCommitCount(totalCount)}`,
+    },
+    {
+      value: 'unreviewed',
+      label: `${unreviewedCount} Unreviewed`,
+      title: 'Show only unreviewed commits',
+      ariaLabel: `Unreviewed, ${formatCommitCount(unreviewedCount)}`,
+    },
+  ]
+  return tabs
+}
+
+function formatCommitCount(count: number): string {
+  return `${count} ${count === 1 ? 'commit' : 'commits'}`
+}
 
 export function parseCommitFilter(value: string | null): CommitFilter {
   return value === 'unreviewed' ? 'unreviewed' : DEFAULT_COMMIT_FILTER

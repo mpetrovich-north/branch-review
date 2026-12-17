@@ -27,6 +27,7 @@ import { CommitReview } from './CommitReview'
 import { BranchNameCopy, CommitShaCopy } from './CommitShaCopy'
 import {
   areAllCommitsReviewed,
+  buildCommitFilterTabs,
   countUnreviewed,
   filterCommits,
   parseCommitFilter,
@@ -229,38 +230,6 @@ function writeStoredCommitFilter(filter: CommitFilter): void {
   } catch {
     /* ignore */
   }
-}
-
-type CommitFilterTab = {
-  value: CommitFilter
-  label: string
-  title: string
-  ariaLabel: string
-}
-
-function buildCommitFilterTabs(
-  totalCount: number,
-  unreviewedCount: number,
-): CommitFilterTab[] {
-  const tabs: CommitFilterTab[] = [
-    {
-      value: 'all',
-      label: 'All',
-      title: 'Show all commits',
-      ariaLabel: `All, ${formatCommitCount(totalCount)}`,
-    },
-    {
-      value: 'unreviewed',
-      label: `${unreviewedCount} Unreviewed`,
-      title: 'Show only unreviewed commits',
-      ariaLabel: `Unreviewed, ${formatCommitCount(unreviewedCount)}`,
-    },
-  ]
-  return tabs
-}
-
-function formatCommitCount(count: number): string {
-  return `${count} ${count === 1 ? 'commit' : 'commits'}`
 }
 
 const COMMIT_TOTAL_TITLES: Record<CommitFilter, string> = {
