@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  areAllCommitsReviewed,
   countUnreviewed,
   filterCommits,
   parseCommitFilter,
+  planBulkReviewToggle,
   sumCommitStats,
   type CommitFilter,
 } from '../src/commitFilter.js'
@@ -147,4 +149,72 @@ describe('parseCommitFilter', () => {
       assert.equal(filter, expected)
     })
   }
+})
+
+describe('areAllCommitsReviewed', () => {
+  it('when no commits are listed then returns false', () => {
+    const reviewed = new Set<string>()
+
+    const result = areAllCommitsReviewed([], reviewed)
+
+    assert.equal(result, false)
+  })
+
+  it('when no listed commit is reviewed then returns false', () => {
+    const reviewed = new Set<string>()
+
+    const result = areAllCommitsReviewed(commits, reviewed)
+
+    assert.equal(result, false)
+  })
+
+  it('when only some listed commits are reviewed then returns false', () => {
+    const reviewed = new Set(['a', 'c'])
+
+    const result = areAllCommitsReviewed(commits, reviewed)
+
+    assert.equal(result, false)
+  })
+
+  it('when every listed commit is reviewed then returns true', () => {
+    const reviewed = new Set(['a', 'b', 'c'])
+
+    const result = areAllCommitsReviewed(commits, reviewed)
+
+    assert.equal(result, true)
+  })
+})
+
+describe('planBulkReviewToggle', () => {
+  it('when no listed commit is reviewed then marks every listed commit as reviewed', () => {
+    const reviewed = new Set<string>()
+
+    const plan = planBulkReviewToggle(commits, reviewed)
+
+    assert.deepEqual(plan, { targetReviewed: true, shas: ['a', 'b', 'c'] })
+  })
+
+  it('when some listed commits are reviewed then marks only the unreviewed commits as reviewed', () => {
+    const reviewed = new Set(['b'])
+
+    const plan = planBulkReviewToggle(commits, reviewed)
+
+    assert.deepEqual(plan, { targetReviewed: true, shas: ['a', 'c'] })
+  })
+
+  it('when every listed commit is reviewed then marks every listed commit as unreviewed', () => {
+    const reviewed = new Set(['a', 'b', 'c'])
+
+    const plan = planBulkReviewToggle(commits, reviewed)
+
+    assert.deepEqual(plan, { targetReviewed: false, shas: ['a', 'b', 'c'] })
+  })
+
+  it('when no commits are listed then updates no commits', () => {
+    const reviewed = new Set<string>()
+
+    const plan = planBulkReviewToggle([], reviewed)
+
+    assert.deepEqual(plan, { targetReviewed: true, shas: [] })
+  })
 })

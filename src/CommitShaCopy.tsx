@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckIcon, CommitIcon, CopyIcon } from './icons'
+import { BranchIcon, CheckIcon, CommitIcon, CopyIcon } from './icons'
 
 const COPIED_RESET_MS = 1500
 
@@ -34,6 +34,41 @@ export function CommitShaCopy({ sha, shortSha }: { sha: string; shortSha: string
         <CheckIcon className="commit-sha-copy-check" />
       </span>
       <code className="sha">{shortSha}</code>
+    </button>
+  )
+}
+
+export function BranchNameCopy({ branch }: { branch: string }) {
+  const [copied, setCopied] = useState(false)
+  const resetTimer = useRef<number | undefined>(undefined)
+
+  useEffect(() => () => window.clearTimeout(resetTimer.current), [])
+
+  async function copyBranch() {
+    const ok = await copyText(branch)
+    if (!ok) return
+    setCopied(true)
+    window.clearTimeout(resetTimer.current)
+    resetTimer.current = window.setTimeout(() => setCopied(false), COPIED_RESET_MS)
+  }
+
+  return (
+    <button
+      type="button"
+      className={`commit-sha-copy commit-list-branch-heading${copied ? ' is-copied' : ''}`}
+      title={copied ? 'Copied' : 'Copy branch name'}
+      aria-label="Copy branch name"
+      onClick={(e) => {
+        e.stopPropagation()
+        void copyBranch()
+      }}
+    >
+      <span className="commit-sha-copy-icons" aria-hidden="true">
+        <BranchIcon className="commit-sha-copy-commit" />
+        <CopyIcon className="commit-sha-copy-copy" />
+        <CheckIcon className="commit-sha-copy-check" />
+      </span>
+      <span className="commit-list-branch-name">{branch}</span>
     </button>
   )
 }

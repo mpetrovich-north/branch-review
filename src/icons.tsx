@@ -167,6 +167,22 @@ export function CommitIcon(props: IconProps) {
   )
 }
 
+export function BranchIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="4.5" cy="3.5" r="1.75" stroke="currentColor" strokeWidth="1.25" />
+      <circle cx="4.5" cy="12.5" r="1.75" stroke="currentColor" strokeWidth="1.25" />
+      <circle cx="11.5" cy="5.5" r="1.75" stroke="currentColor" strokeWidth="1.25" />
+      <path
+        d="M4.5 5.25v5.5M11.5 7.25c0 2.5-2 3.25-7 3.25"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+    </Svg>
+  )
+}
+
 export function CopyIcon(props: IconProps) {
   return (
     <Svg {...props}>

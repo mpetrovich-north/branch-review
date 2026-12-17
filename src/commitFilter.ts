@@ -37,3 +37,26 @@ export function sumCommitStats(commits: Pick<CommitSummary, 'stats'>[]): DiffSta
   }
   return { added, removed }
 }
+
+export function areAllCommitsReviewed(
+  commits: Pick<CommitSummary, 'sha'>[],
+  reviewedShas: ReadonlySet<string>,
+): boolean {
+  if (commits.length === 0) {
+    return false
+  }
+  const allReviewed = commits.every((commit) => reviewedShas.has(commit.sha))
+  return allReviewed
+}
+
+export function planBulkReviewToggle(
+  commits: Pick<CommitSummary, 'sha'>[],
+  reviewedShas: ReadonlySet<string>,
+): { targetReviewed: boolean; shas: string[] } {
+  const allReviewed = areAllCommitsReviewed(commits, reviewedShas)
+  const targetReviewed = !allReviewed
+  const shas = commits
+    .filter((commit) => reviewedShas.has(commit.sha) !== targetReviewed)
+    .map((commit) => commit.sha)
+  return { targetReviewed, shas }
+}

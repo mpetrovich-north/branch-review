@@ -546,6 +546,38 @@ pre,
   background: color-mix(in srgb, var(--sidebar) 88%, var(--text));
 }
 
+.commit-list .commit-list-branch-heading {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  width: 100%;
+  margin: 0.75rem 0 0.35rem;
+  padding: 0 0.85rem;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text);
+  text-align: left;
+}
+
+.commit-list .commit-list-branch-heading .commit-sha-copy-icons {
+  margin-top: 0.1rem;
+  color: var(--muted);
+}
+
+.commit-list .commit-list-branch-heading:hover .commit-sha-copy-icons,
+.commit-list .commit-list-branch-heading:focus-visible .commit-sha-copy-icons {
+  color: var(--text);
+}
+
+.commit-list .commit-list-branch-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .commit-list .commit-list-section-heading {
   flex: 0 0 auto;
   padding: 0 0.85rem;
@@ -557,6 +589,64 @@ pre,
   color: var(--muted);
 }
 
+.commit-list-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 1rem;
+  margin-top: 0.25rem;
+  padding: 0 0.85rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.commit-list-tab {
+  position: relative;
+  margin: 0;
+  padding: 0.45rem 0 0.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 0.78rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.commit-list-tab::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  border-radius: 1px 1px 0 0;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.commit-list-tab:hover {
+  color: var(--text);
+}
+
+.commit-list-tab.active {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.commit-list-tab.active::after {
+  background: var(--accent);
+}
+
+.commit-list-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
 .commit-list-count {
   flex: 0 0 auto;
   position: relative;
@@ -565,7 +655,7 @@ pre,
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.45rem 0.85rem 0.5rem;
+  padding: 0.5rem 0.85rem;
   font-family: var(--sans);
   font-size: 0.75rem;
   font-weight: 400;
@@ -575,6 +665,10 @@ pre,
   border-bottom: 1px solid var(--border);
   box-shadow: none;
   transition: box-shadow 0.15s ease;
+}
+
+.commit-list-count .commit-list-section-heading {
+  padding: 0;
 }
 
 .commit-list-count::after {
@@ -599,22 +693,9 @@ pre,
 }
 
 .commit-list-total {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
-}
-
-.commit-list-count .segmented-control {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.commit-list-count .segmented-control button {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.commit-list-count .segmented-control button:first-child {
-  flex: 0 0 auto;
 }
 
 .commit-list-body {
@@ -736,15 +817,21 @@ pre,
   cursor: pointer;
 }
 
-.commit-list .commit-reviewed:hover,
+.commit-list .commit-reviewed:hover:not(:disabled),
 .commit-list .commit-reviewed.is-reviewed {
   color: var(--control);
+}
+
+.commit-list .commit-reviewed:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .commit-list .commit-reviewed svg {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
+  transform: translateY(-1px);
 }
 
 .commit-list .subject {
@@ -1956,6 +2043,7 @@ pre,
   width: 12px;
   height: 12px;
   flex: 0 0 12px;
+  transform: translateY(-1px);
 }
 
 .status {

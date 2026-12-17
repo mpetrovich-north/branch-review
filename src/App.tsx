@@ -19,12 +19,13 @@ import {
 import { countOpenCommentsBySha, hasMessageEdit } from './comments'
 import { CommentCount } from './CommentCount'
 import { CommitReview } from './CommitReview'
-import { CommitShaCopy } from './CommitShaCopy'
-import { SegmentedControl, type SegmentedOption } from './SegmentedControl'
+import { BranchNameCopy, CommitShaCopy } from './CommitShaCopy'
 import {
+  areAllCommitsReviewed,
   countUnreviewed,
   filterCommits,
   parseCommitFilter,
+  planBulkReviewToggle,
   sumCommitStats,
   type CommitFilter,
 } from './commitFilter'
@@ -220,14 +221,21 @@ function writeStoredCommitFilter(filter: CommitFilter): void {
   }
 }
 
-function buildCommitFilterOptions(
+type CommitFilterTab = {
+  value: CommitFilter
+  label: string
+  title: string
+  ariaLabel: string
+}
+
+function buildCommitFilterTabs(
   totalCount: number,
   unreviewedCount: number,
-): SegmentedOption<CommitFilter>[] {
-  return [
+): CommitFilterTab[] {
+  const tabs: CommitFilterTab[] = [
     {
       value: 'all',
-      label: `All ${totalCount}`,
+      label: 'All',
       title: 'Show all commits',
       ariaLabel: `All, ${formatCommitCount(totalCount)}`,
     },
@@ -238,6 +246,7 @@ function buildCommitFilterOptions(
       ariaLabel: `Unreviewed, ${formatCommitCount(unreviewedCount)}`,
     },
   ]
+  return tabs
 }
 
 function formatCommitCount(count: number): string {
@@ -247,6 +256,11 @@ function formatCommitCount(count: number): string {
 const COMMIT_TOTAL_TITLES: Record<CommitFilter, string> = {
   all: 'Sum of the changes in all commits',
   unreviewed: 'Sum of the changes in unreviewed commits',
+}
+
+const COMMIT_EMPTY_MESSAGES: Record<CommitFilter, string> = {
+  all: 'No commits',
+  unreviewed: 'No unreviewed commits',
 }
 
 export default function App() {
@@ -279,6 +293,7 @@ export default function App() {
   )
   const [commitsScrolled, setCommitsScrolled] = useState(false)
   const [commitFilter, setCommitFilter] = useState<CommitFilter>(readStoredCommitFilter)
+  const [bulkReviewing, setBulkReviewing] = useState(false)
   const hydrated = useRef(false)
   const configSaveGen = useRef(0)
   const autoApplyToggleInFlight = useRef(false)
@@ -634,10 +649,19 @@ export default function App() {
 
   const commitTotal = useMemo(() => sumCommitStats(visibleCommits), [visibleCommits])
 
-  const commitFilterOptions = useMemo(
-    () => buildCommitFilterOptions(commits.length, countUnreviewed(commits, reviewedSet)),
+  const allVisibleReviewed = useMemo(
+    () => areAllCommitsReviewed(visibleCommits, reviewedSet),
+    [visibleCommits, reviewedSet],
+  )
+
+  const commitFilterTabs = useMemo(
+    () => buildCommitFilterTabs(commits.length, countUnreviewed(commits, reviewedSet)),
     [commits, reviewedSet],
   )
+
+  const bulkReviewLabel = allVisibleReviewed
+    ? 'Mark all listed commits as unreviewed'
+    : 'Mark all listed commits as reviewed'
 
   function changeCommitFilter(filter: CommitFilter) {
     setCommitFilter(filter)
@@ -901,6 +925,32 @@ export default function App() {
       setReviewedShas(file.reviewedShas ?? [])
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to update reviewed state')
+    }
+  }
+
+  async function toggleAllVisibleReviewed() {
+    if (bulkReviewing || visibleCommits.length === 0) {
+      return
+    }
+    const plan = planBulkReviewToggle(visibleCommits, reviewedSet)
+    if (plan.shas.length === 0) {
+      return
+    }
+    setBulkReviewing(true)
+    setError(null)
+    let latestReviewedShas: string[] | null = null
+    try {
+      for (const sha of plan.shas) {
+        const file = await setReviewed(sha, plan.targetReviewed)
+        latestReviewedShas = file.reviewedShas ?? []
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to update reviewed state')
+    } finally {
+      if (latestReviewedShas !== null) {
+        setReviewedShas(latestReviewedShas)
+      }
+      setBulkReviewing(false)
     }
   }
 
@@ -1213,31 +1263,68 @@ export default function App() {
                 <p className="empty">Loading repository…</p>
               ) : !ready ? null : (
                 <>
-                  <h2 className="file-type-heading commit-list-section-heading">
-                    Commits
-                  </h2>
+                  {meta.config?.reviewBranch ? (
+                    <BranchNameCopy branch={meta.config.reviewBranch} />
+                  ) : null}
                   {commits.length === 0 ? (
-                    <p className="empty-state">No matching commits</p>
+                    <>
+                      <h2 className="file-type-heading commit-list-section-heading">
+                        0 Commits
+                      </h2>
+                      <p className="empty-state">No commits</p>
+                    </>
                   ) : (
                     <>
+                      <div className="commit-list-tabs" role="tablist" aria-label="Commit filter">
+                        {commitFilterTabs.map((tab) => {
+                          const isSelected = commitFilter === tab.value
+                          return (
+                            <button
+                              key={tab.value}
+                              type="button"
+                              role="tab"
+                              aria-selected={isSelected}
+                              aria-label={tab.ariaLabel}
+                              title={tab.title}
+                              className={`commit-list-tab${isSelected ? ' active' : ''}`}
+                              onClick={() => changeCommitFilter(tab.value)}
+                            >
+                              {tab.label}
+                            </button>
+                          )
+                        })}
+                      </div>
                       <div
                         className={`commit-list-count${commitsScrolled ? ' is-scrolled' : ''}`}
                       >
-                        <SegmentedControl
-                          value={commitFilter}
-                          options={commitFilterOptions}
-                          label="Commit filter"
-                          onChange={changeCommitFilter}
-                        />
-                        <span
-                          className="commit-list-total"
-                          title={COMMIT_TOTAL_TITLES[commitFilter]}
-                        >
-                          <DiffStat {...commitTotal} />
+                        <h2 className="file-type-heading commit-list-section-heading">
+                          {visibleCommits.length}{' '}
+                          {visibleCommits.length === 1 ? 'Commit' : 'Commits'}
+                        </h2>
+                        <span className="commit-row-stats">
+                          {visibleCommits.length > 0 ? (
+                            <span
+                              className="commit-list-total"
+                              title={COMMIT_TOTAL_TITLES[commitFilter]}
+                            >
+                              <DiffStat {...commitTotal} />
+                            </span>
+                          ) : null}
+                          <button
+                            type="button"
+                            className={`commit-reviewed${allVisibleReviewed ? ' is-reviewed' : ''}`}
+                            title={bulkReviewLabel}
+                            aria-label={bulkReviewLabel}
+                            aria-pressed={allVisibleReviewed}
+                            disabled={visibleCommits.length === 0 || bulkReviewing}
+                            onClick={() => void toggleAllVisibleReviewed()}
+                          >
+                            <SealCheckIcon checked={allVisibleReviewed} />
+                          </button>
                         </span>
                       </div>
                       {visibleCommits.length === 0 ? (
-                        <p className="empty-state">No matching commits</p>
+                        <p className="empty-state">{COMMIT_EMPTY_MESSAGES[commitFilter]}</p>
                       ) : (
                         <div
                           className="commit-list-scroll"
