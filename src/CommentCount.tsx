@@ -6,19 +6,26 @@ export function CommentCount({
   title,
   className,
   reserveSpace = false,
+  resolved = false,
   onClick,
 }: {
   count: number;
   title?: string;
   className?: string;
   reserveSpace?: boolean;
+  resolved?: boolean;
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const isEmpty = count === 0;
   if (isEmpty && !reserveSpace) return null;
 
   const label = title ?? `${count} comment${count === 1 ? "" : "s"}`;
-  const classes = ["comment-count", isEmpty ? "is-empty" : "", className ?? ""]
+  const classes = [
+    "comment-count",
+    isEmpty ? "is-empty" : "",
+    resolved ? "is-resolved" : "",
+    className ?? "",
+  ]
     .filter(Boolean)
     .join(" ");
 

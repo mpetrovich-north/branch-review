@@ -89,7 +89,6 @@ import {
   SpinnerIcon,
   StatusIcon,
   TrashIcon,
-  UndoIcon,
 } from './icons'
 import { findIntraLineChanges, type ChangeRange } from './intraLineDiff'
 import { loadSource, useHighlightedDiff, type LineTokens } from './highlight'
@@ -915,7 +914,7 @@ function EditableComment({
   const resolved = isCommentResolved(comment)
   const dispatched = isCommentDispatched(comment)
   const applyState = commentApplyUiState(comment, autoApplyEnabled)
-  const applyingActive = applyState === 'working' && Boolean(comment.applyingAt)
+  const applyingActive = !autoApplyEnabled && applyState === 'working' && Boolean(comment.applyingAt)
   const applyingReplyId = applyingActive ? applyingMessageReplyId(comment) : null
   const dispatchInFlight = dispatchingCommentIds.has(comment.id)
   const waitingForAgent = commentWaitingForAgent(comment)
@@ -1269,17 +1268,19 @@ function EditableComment({
                   </>
                 ) : (
                   <>
-                    <button
-                      type="button"
-                      className="btn ghost comment-resolve-btn"
-                      title={resolved ? 'Reopen comment' : 'Resolve comment'}
-                      aria-label={resolved ? 'Reopen comment' : 'Resolve comment'}
-                      disabled={busy || editing}
-                      onClick={() => void onResolve(comment.id, !resolved)}
-                    >
-                      {resolved ? <UndoIcon /> : <CheckIcon />}
-                      {resolved ? 'Reopen' : 'Resolve'}
-                    </button>
+                    {resolved ? null : (
+                      <button
+                        type="button"
+                        className="btn ghost comment-resolve-btn"
+                        title="Resolve comment"
+                        aria-label="Resolve comment"
+                        disabled={busy || editing}
+                        onClick={() => void onResolve(comment.id, true)}
+                      >
+                        <CheckIcon />
+                        Resolve
+                      </button>
+                    )}
                     {resolved ? null : applyingActive && applyingReplyId === null ? (
                       <button
                         type="button"
@@ -1316,7 +1317,7 @@ function EditableComment({
                       >
                         <PauseIcon />
                       </button>
-                    ) : (
+                    ) : autoApplyEnabled ? null : (
                       <button
                         type="button"
                         className={`btn ghost comment-dispatch-btn${dispatched ? ' is-dispatched' : ''}${showDispatchSpinner ? ' is-waiting' : ''}`}
@@ -1370,6 +1371,7 @@ function FileTree({
   activePath,
   expanded,
   commentCounts,
+  resolvedCommentCounts,
   overflowHoverPath,
   onToggleDir,
   onSelectFile,
@@ -1382,6 +1384,7 @@ function FileTree({
   activePath: string | undefined
   expanded: Set<string>
   commentCounts: Map<string, number>
+  resolvedCommentCounts: Map<string, number>
   overflowHoverPath: string | null
   onToggleDir: (path: string) => void
   onSelectFile: (path: string) => void
@@ -1441,6 +1444,7 @@ function FileTree({
                     activePath={activePath}
                     expanded={expanded}
                     commentCounts={commentCounts}
+                    resolvedCommentCounts={resolvedCommentCounts}
                     overflowHoverPath={overflowHoverPath}
                     onToggleDir={onToggleDir}
                     onSelectFile={onSelectFile}
@@ -1454,7 +1458,10 @@ function FileTree({
           )
         }
 
-        const count = commentCounts.get(node.path) ?? 0
+        const openCount = commentCounts.get(node.path) ?? 0
+        const resolvedCount = resolvedCommentCounts.get(node.path) ?? 0
+        const count = openCount || resolvedCount
+        const onlyResolved = openCount === 0
         const isActive = node.path === activePath
         const isOverflowHover = overflowHoverPath === node.path
         return (
@@ -1490,7 +1497,11 @@ function FileTree({
                 <span className="file-tree-name">{node.name}</span>
                 <FileRowDiffStat file={node.file} />
               </button>
-              <CommentCount count={count} onClick={() => onJumpToFirstComment(node.path)} />
+              <CommentCount
+                count={count}
+                resolved={onlyResolved}
+                onClick={() => onJumpToFirstComment(node.path)}
+              />
             </div>
           </li>
         )
@@ -1504,6 +1515,7 @@ function FileTypeList({
   tagTests = false,
   activePath,
   commentCounts,
+  resolvedCommentCounts,
   overflowHoverPath,
   onSelectFile,
   onJumpToFirstComment,
@@ -1514,6 +1526,7 @@ function FileTypeList({
   tagTests?: boolean
   activePath: string | undefined
   commentCounts: Map<string, number>
+  resolvedCommentCounts: Map<string, number>
   overflowHoverPath: string | null
   onSelectFile: (path: string) => void
   onJumpToFirstComment: (path: string) => void
@@ -1541,7 +1554,10 @@ function FileTypeList({
           <ul className="file-tree">
             {group.files.map((file) => {
               const name = file.path.slice(file.path.lastIndexOf('/') + 1)
-              const count = commentCounts.get(file.path) ?? 0
+              const openCount = commentCounts.get(file.path) ?? 0
+              const resolvedCount = resolvedCommentCounts.get(file.path) ?? 0
+              const count = openCount || resolvedCount
+              const onlyResolved = openCount === 0
               const isActive = file.path === activePath
               const isOverflowHover = overflowHoverPath === file.path
               return (
@@ -1572,7 +1588,11 @@ function FileTypeList({
                         <span className="file-test-tag">Tests</span>
                       ) : null}
                     </button>
-                    <CommentCount count={count} onClick={() => onJumpToFirstComment(file.path)} />
+                    <CommentCount
+                      count={count}
+                      resolved={onlyResolved}
+                      onClick={() => onJumpToFirstComment(file.path)}
+                    />
                   </div>
                 </li>
               )
@@ -2600,6 +2620,18 @@ export function CommitReview({
     return map
   }, [comments, commit.sha])
 
+  const resolvedCommentCounts = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const c of comments) {
+      if (c.commitSha !== commit.sha) continue
+      if (!isCommentResolved(c)) continue
+      if (c.kind === 'line' || c.kind === 'file') {
+        map.set(c.path, (map.get(c.path) ?? 0) + 1)
+      }
+    }
+    return map
+  }, [comments, commit.sha])
+
   const commentsByFile = useMemo(() => {
     const map = new Map<string, string[]>()
     for (const file of viewFiles) {
@@ -2688,9 +2720,14 @@ export function CommitReview({
       (c): c is LineComment =>
         c.kind === 'line' && c.commitSha === commit.sha && c.path === path,
     )
-    const firstId = file
+    const firstOpenId = file
       ? findFirstOpenCommentId(file, fileComments, lineComments, showWhitespace)
       : undefined
+    const firstId =
+      firstOpenId ??
+      (file
+        ? orderedOpenCommentIdsForFile(file, fileComments, lineComments, showWhitespace)[0]
+        : undefined)
     if (!firstId) {
       selectFile(path)
       return
@@ -3272,6 +3309,7 @@ export function CommitReview({
                     tagTests
                     activePath={activePath || undefined}
                     commentCounts={commentCounts}
+                    resolvedCommentCounts={resolvedCommentCounts}
                     overflowHoverPath={nameHover?.path ?? null}
                     onSelectFile={selectFile}
                     onJumpToFirstComment={jumpToFirstComment}
@@ -3283,6 +3321,7 @@ export function CommitReview({
                     groups={fileTypeGroups}
                     activePath={activePath || undefined}
                     commentCounts={commentCounts}
+                    resolvedCommentCounts={resolvedCommentCounts}
                     overflowHoverPath={nameHover?.path ?? null}
                     onSelectFile={selectFile}
                     onJumpToFirstComment={jumpToFirstComment}
@@ -3296,6 +3335,7 @@ export function CommitReview({
                     activePath={activePath || undefined}
                     expanded={expandedDirs}
                     commentCounts={commentCounts}
+                    resolvedCommentCounts={resolvedCommentCounts}
                     overflowHoverPath={nameHover?.path ?? null}
                     onToggleDir={toggleDir}
                     onSelectFile={selectFile}

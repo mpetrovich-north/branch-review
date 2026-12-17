@@ -352,6 +352,38 @@ describe('EditableCommitText click away for the description', () => {
   })
 })
 
+describe('EditableComment resolved state', () => {
+  it('when a resolved comment is expanded then hides the Reopen button and allows replying', async () => {
+    const resolvedComment = { ...buildComment({ body: 'original' }), resolved: true }
+    const view = await renderReview({ comments: [resolvedComment] })
+    const summaryButton = view.container.querySelector<HTMLButtonElement>('.comment-resolved-summary')
+    assert.ok(summaryButton)
+
+    await act(async () => summaryButton.click())
+
+    const resolveButtons = view.container.querySelectorAll('.comment-resolve-btn')
+    assert.equal(resolveButtons.length, 0)
+    const replyTextarea = view.container.querySelector<HTMLTextAreaElement>('.comment-reply-compose textarea')
+    assert.ok(replyTextarea)
+    await typeInto(replyTextarea, 'Follow-up question')
+    await pressButton(getButton(view, 'Reply'))
+
+    assert.equal(view.requests.length, 1)
+    assert.equal(view.requests[0].method, 'POST')
+    assert.equal(view.requests[0].path, '/api/comments/c1/replies')
+    assert.deepEqual(view.requests[0].body, { body: 'Follow-up question' })
+  })
+
+  it('when an unresolved comment is rendered then shows the Resolve button', async () => {
+    const view = await renderReview({ comments: [buildComment({ body: 'original' })] })
+
+    const resolveButton = view.container.querySelector<HTMLButtonElement>('.comment-resolve-btn')
+
+    assert.ok(resolveButton)
+    assert.equal(resolveButton.textContent?.trim(), 'Resolve')
+  })
+})
+
 const mounted: Root[] = []
 
 afterEach(async () => {
