@@ -3050,8 +3050,9 @@ pre,
   min-width: 4.75rem;
 }
 
+.comment-footer .comment-resolve-btn,
 .comment-footer .comment-dispatch-btn {
-  min-width: 6.75rem;
+  min-width: 7.5rem;
   justify-content: center;
 }
 

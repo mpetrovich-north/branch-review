@@ -1272,7 +1272,7 @@ function EditableComment({
                   <>
                     <button
                       type="button"
-                      className="btn ghost"
+                      className="btn ghost comment-resolve-btn"
                       title={resolved ? 'Reopen comment' : 'Resolve comment'}
                       aria-label={resolved ? 'Reopen comment' : 'Resolve comment'}
                       disabled={busy || editing}
